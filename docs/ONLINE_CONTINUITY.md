@@ -154,8 +154,8 @@ installs want.
 
 `ContinuitySyncWorker` runs a pass a minute on the origin. A pass:
 
-1. pushes the catalogue — only rooms with a live allotment and products with
-   allowance left, and no guest data at all;
+1. pushes allotted rooms, rooms at hotels that accept cloud booking requests,
+   products with remaining allowance, and updates to cloud booking statuses;
 2. pulls the cloud's unsynced outbox;
 3. absorbs each item, idempotently, keyed on the cloud's own id;
 4. acknowledges only the items that actually landed.
@@ -186,6 +186,24 @@ a permanent false critical would train operators to ignore the alert.
 Proven by `server/test/continuity-sync.e2e-spec.ts`, which runs two app
 instances against two separate PostgreSQL databases. One database cannot show
 that a booking survived being handed over.
+
+### Lala booking rollout
+
+Enable `LALA_CLOUD_BOOKING_ENABLED=true` on the cloud API only. Forward it
+and `CONTINUITY_SYNC_TOKEN` through the Cloudflare runtime secrets file
+(`PRIMARY_API_EXTRA_SECRETS_JSON`). Set `CONTINUITY_PEER_URL` and the matching
+token on the hotel origin. Set the public frontend build variable
+`LALA_CLOUD_API_BASE` to the cloud API URL, including `/api`, so SMS challenges,
+passports, bookings and My Trips use the same database. Configure Beem on the
+cloud API. Use hotel image URLs that are reachable with the local server off.
+
+In HotelOS → Lala Distribution, allocate a physical room for a date range
+to allow instant confirmation. Enable booking requests to publish rooms that
+require hotel approval. The origin blocks local reservations for allocated
+nights. With the origin stopped, confirm an allocated stay and submit a
+request for a non-allocated stay. Restart the origin and verify both appear
+once, then confirm or decline the request in HotelOS and check My Trips after
+the next sync. Date ranges end on checkout day.
 
 ### Catalogue images
 

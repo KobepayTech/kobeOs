@@ -42,6 +42,8 @@ const OPTIONAL_CONTAINER_ENV = [
   'META_LOGIN_CONFIG_ID',
   'META_GRAPH_VERSION',
   'LICENSE_HMAC_SECRET',
+  'LALA_CLOUD_BOOKING_ENABLED',
+  'CONTINUITY_SYNC_TOKEN',
   'BEEM_API_KEY',
   'BEEM_SECRET_KEY',
   'BEEM_SOURCE_ADDR',
@@ -209,6 +211,12 @@ function canReplayToLegacy(request) {
 }
 
 async function maybeFallbackRead(request, env, reason) {
+  const { pathname } = new URL(request.url);
+  if (String(env.LALA_CLOUD_BOOKING_ENABLED) === 'true'
+    && (pathname.startsWith('/api/lala-public/') || pathname.startsWith('/api/continuity/'))) {
+    return null;
+  }
+
   if (!canReplayToLegacy(request)) {
     console.warn('Not replaying mutating request to legacy origin', {
       method: request.method,

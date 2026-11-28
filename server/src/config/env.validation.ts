@@ -1,5 +1,5 @@
 import { plainToInstance } from 'class-transformer';
-import { IsString, IsNumber, IsEnum, IsOptional, ValidateIf, validateSync, MinLength } from 'class-validator';
+import { IsString, IsNumber, IsEnum, IsIn, IsOptional, ValidateIf, validateSync, MinLength } from 'class-validator';
 
 class EnvVars {
   @IsString() @MinLength(32) JWT_SECRET!: string;
@@ -27,6 +27,7 @@ class EnvVars {
    * hold. Unset on desktop and single-shop installs, which have no cloud peer.
    */
   @IsOptional() @IsString() CONTINUITY_PEER_URL?: string;
+  @IsOptional() @IsIn(['true', 'false']) LALA_CLOUD_BOOKING_ENABLED?: string;
   @IsOptional() @IsString() @MinLength(32) CONTINUITY_SYNC_TOKEN?: string;
   @IsOptional() @IsString() OLLAMA_URL?: string;
   @IsOptional() @IsString() OLLAMA_MODEL?: string;

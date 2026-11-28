@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { bootTestApp, resetDb } from './setup';
+import { verifiedLalaPhone } from './lala-identity-helper';
 import { ContinuityService } from '../src/cloud-continuity/continuity.service';
 import {
   ContinuitySyncService,
@@ -109,6 +110,65 @@ describe('Continuity sync across two databases (e2e)', () => {
     expect(room.status).toBe(201);
     return { hotelId: hotel.body.id as string, roomId: room.body.id as string };
   };
+
+  it('takes reservations in the cloud and reconciles them on the next sync without duplicate bookings', async () => {
+    const me = await register(origin, 'sync-lala-booking@e2e.test');
+    const { hotelId, roomId } = await hotelWithRoom(me.token, '664');
+    await request(origin.getHttpServer()).patch(`/api/lala/hotels/${hotelId}/profile`).set(auth(me.token))
+      .send({ policies: { allowCloudRequests: true, freeCancellation: true, cancellationTerms: 'Free until 24 hours before check-in' } }).expect(200);
+    await originContinuity.grantRoom(me.id, { hotelId, roomId, fromDate: '2031-08-01', toDate: '2031-08-04' });
+    await originSync.runOnce(transport);
+
+    const http = cloud.getHttpServer();
+    const makePassport = async (phone: string) => {
+      const phoneToken = await verifiedLalaPhone(cloud, phone);
+      const result = await request(http).post('/api/lala-public/passports')
+        .send({ phone, phoneToken, name: 'Sample Guest' }).expect(201);
+      return result.body.passport.qrToken as string;
+    };
+    const [firstPhone, secondPhone] = ['+255700000094', '+255700000095'];
+    const first = await makePassport(firstPhone);
+    const second = await makePassport(secondPhone);
+    process.env.LALA_CLOUD_BOOKING_ENABLED = 'true';
+    try {
+      const stay = { hotelId, roomId, guests: 2, checkIn: '2031-08-01', checkOut: '2031-08-04' };
+      const preview = await request(http).get('/api/lala-public/search').query(stay).expect(200);
+      expect(preview.body[0].profile).toMatchObject({ freeCancellation: true });
+      expect(preview.body[0].availableRooms[0]).toMatchObject({ bookingMode: 'instant' });
+
+      const responses = await Promise.all([first, second].map(passportToken =>
+        request(http).post('/api/lala-public/bookings').send({ ...stay, passportToken })));
+      expect(responses.map(result => result.status).sort()).toEqual([201, 409]);
+      const winnerIndex = responses.findIndex(result => result.status === 201);
+      const confirmed = responses[winnerIndex].body.booking;
+      expect(confirmed.status).toBe('CONFIRMED');
+      const retry = await request(http).post('/api/lala-public/bookings')
+        .send({ ...stay, passportToken: [first, second][winnerIndex] }).expect(201);
+      expect(retry.body.booking.id).toBe(confirmed.id);
+
+      const pending = await request(http).post('/api/lala-public/bookings')
+        .send({ ...stay, checkIn: '2031-08-04', checkOut: '2031-08-05', passportToken: second }).expect(201);
+      expect(pending.body.booking.status).toBe('PENDING');
+      expect(await originDs.getRepository(HotelBooking).count()).toBe(0);
+
+      await originSync.runOnce(transport);
+      await originSync.runOnce(transport);
+      const imported = await originDs.getRepository(HotelBooking).find();
+      expect(imported).toHaveLength(2);
+      const pendingImport = imported.find(booking => booking.cloudOriginId === pending.body.booking.id)!;
+      expect(pendingImport.status).toBe('PENDING');
+
+      await request(origin.getHttpServer()).patch(`/api/lala/hotels/${hotelId}/cloud-requests/${pendingImport.id}`)
+        .set(auth(me.token)).send({ status: 'CONFIRMED' }).expect(200);
+      await originSync.runOnce(transport);
+      const trips = await request(http).get(`/api/lala-public/passports/${second}`).expect(200);
+      expect(trips.body.activeBookings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: pending.body.booking.id, status: 'CONFIRMED' }),
+      ]));
+    } finally {
+      delete process.env.LALA_CLOUD_BOOKING_ENABLED;
+    }
+  });
 
   describe('the catalogue only carries what the cloud may sell', () => {
     it('omits rooms with no allotment', async () => {

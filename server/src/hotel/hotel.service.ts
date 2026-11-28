@@ -6,6 +6,8 @@ import {
   HotelChain, HotelParkingSpot, HotelFinancialRecord,
 } from './hotel.entity';
 import { HotelGateway } from './hotel.gateway';
+import { CloudRoomAllotment } from '../cloud-continuity/continuity.entity';
+import { blocksLocalSale, windowsOverlap } from '../cloud-continuity/continuity.rules';
 import { OwnedCrudService } from '../common/owned.service';
 import type {
   CreateBookingDto, CreateOrderDto, CreateTenantDto,
@@ -50,45 +52,38 @@ export class BookingsService extends OwnedCrudService<HotelBooking> {
       throw new BadRequestException('checkOut must be after checkIn');
     }
 
-    const room = await this.roomRepo.findOne({ where: { id: dto.roomId, ownerId } });
-    if (!room) throw new NotFoundException('Room not found');
-    if (room.status === 'maintenance') {
-      throw new BadRequestException('Room is under maintenance and cannot be booked');
-    }
-
-    // Check for overlapping bookings on this room.
-    // Overlap condition: existing.checkIn < newCheckOut AND existing.checkOut > newCheckIn
-    const conflict = await this.repo
-      .createQueryBuilder('b')
-      .where('b.roomId = :roomId', { roomId: dto.roomId })
-      .andWhere('b.ownerId = :ownerId', { ownerId })
-      .andWhere("b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN')")
-      .andWhere('b.checkIn < :checkOut', { checkOut })
-      .andWhere('b.checkOut > :checkIn', { checkIn })
-      .getOne();
-
-    if (conflict) {
-      throw new BadRequestException(
-        `Room is already booked from ${conflict.checkIn} to ${conflict.checkOut}`,
-      );
-    }
-
-    const booking = await this.create(ownerId, {
-      roomId: dto.roomId,
-      guestId: dto.guestId,
-      checkIn,
-      checkOut,
-      guestCount: dto.guestCount ?? 1,
-      totalAmount: dto.totalAmount ?? 0,
-      currency: dto.currency ?? room.currency,
-      status: 'CONFIRMED',
+    return this.repo.manager.transaction(async tx => {
+      const rooms = tx.getRepository(HotelRoom);
+      const room = await rooms.findOne({ where: { id: dto.roomId, ownerId }, lock: { mode: 'pessimistic_write' } });
+      if (!room) throw new NotFoundException('Room not found');
+      if (room.status === 'maintenance') {
+        throw new BadRequestException('Room is under maintenance and cannot be booked');
+      }
+      const bookings = tx.getRepository(HotelBooking);
+      await this.assertDatesAvailable(bookings, ownerId, room.id, checkIn, checkOut);
+      const booking = await bookings.save(bookings.create({
+        ownerId, roomId: dto.roomId, guestId: dto.guestId, checkIn, checkOut,
+        guestCount: dto.guestCount ?? 1, totalAmount: dto.totalAmount ?? 0,
+        currency: dto.currency ?? room.currency, status: 'CONFIRMED',
+      }));
+      room.status = 'reserved';
+      await rooms.save(room);
+      return booking;
     });
+  }
 
-    // Mark room as reserved.
-    room.status = 'reserved';
-    await this.roomRepo.save(room);
-
-    return booking;
+  private async assertDatesAvailable(bookings: Repository<HotelBooking>, ownerId: string, roomId: string, checkIn: Date, checkOut: Date, bookingId?: string) {
+    const holds = await bookings.manager.getRepository(CloudRoomAllotment).find({ where: { ownerId, roomId } });
+    if (holds.some(hold => blocksLocalSale(hold.status, hold.acknowledgedAt)
+      && windowsOverlap(checkIn, checkOut, new Date(hold.fromDate), new Date(hold.toDate)))) {
+      throw new BadRequestException('These nights are reserved for the cloud booking service.');
+    }
+    const overlaps = bookings.createQueryBuilder('b')
+      .where('b.roomId = :roomId AND b.ownerId = :ownerId', { roomId, ownerId })
+      .andWhere("b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN')")
+      .andWhere('b.checkIn < :checkOut AND b.checkOut > :checkIn', { checkIn, checkOut });
+    if (bookingId) overlaps.andWhere('b.id <> :bookingId', { bookingId });
+    if (await overlaps.getExists()) throw new BadRequestException('Room is already booked for those dates');
   }
 
   /**
@@ -96,22 +91,36 @@ export class BookingsService extends OwnedCrudService<HotelBooking> {
    * restore the room to 'available'.
    */
   async updateBooking(ownerId: string, id: string, dto: UpdateBookingDto): Promise<HotelBooking> {
-    const booking = await this.get(ownerId, id);
-    const terminalStatuses = ['CHECKED_OUT', 'CANCELLED'];
-    const wasActive = !terminalStatuses.includes(booking.status);
-    const becomesTerminal = dto.status && terminalStatuses.includes(dto.status);
+    const existing = await this.get(ownerId, id);
+    return this.repo.manager.transaction(async tx => {
+      const rooms = tx.getRepository(HotelRoom);
+      const room = await rooms.findOne({ where: { id: existing.roomId, ownerId }, lock: { mode: 'pessimistic_write' } });
+      const bookings = tx.getRepository(HotelBooking);
+      const booking = await bookings.findOneBy({ id, ownerId });
+      if (!booking) throw new NotFoundException('Booking not found');
 
-    const updated = await this.update(ownerId, id, dto);
-
-    if (wasActive && becomesTerminal) {
-      const room = await this.roomRepo.findOne({ where: { id: booking.roomId, ownerId } });
-      if (room) {
-        room.status = 'available';
-        await this.roomRepo.save(room);
+      const terminalStatuses = ['CHECKED_OUT', 'CANCELLED'];
+      const wasActive = !terminalStatuses.includes(booking.status);
+      const remainsActive = !terminalStatuses.includes(dto.status ?? booking.status);
+      const moving = Boolean(dto.checkIn || dto.checkOut);
+      if (booking.cloudOriginId && (moving || (!wasActive && remainsActive))) {
+        throw new BadRequestException('Cloud bookings must keep their original dates and cannot be reopened here.');
       }
-    }
+      const checkIn = dto.checkIn ? new Date(dto.checkIn) : new Date(booking.checkIn);
+      const checkOut = dto.checkOut ? new Date(dto.checkOut) : new Date(booking.checkOut);
+      if (checkOut <= checkIn) throw new BadRequestException('checkOut must be after checkIn');
+      if (remainsActive && (moving || !wasActive)) {
+        await this.assertDatesAvailable(bookings, ownerId, booking.roomId, checkIn, checkOut, id);
+      }
 
-    return updated;
+      Object.assign(booking, dto, { checkIn, checkOut });
+      const updated = await bookings.save(booking);
+      if (room && wasActive && !remainsActive) {
+        room.status = 'available';
+        await rooms.save(room);
+      }
+      return updated;
+    });
   }
 }
 

@@ -1,16 +1,44 @@
 import { LalaIdentityService } from './lala-identity.service';
+import { IsDateString, IsIn, IsUUID, Matches } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Public } from '../common/public.decorator';
+import { ContinuityService } from '../cloud-continuity/continuity.service';
 import { LalaService } from './lala.service';
+
+class RoomAllotmentDto {
+  @IsUUID() roomId!: string;
+  @IsDateString({ strict: true }) @Matches(/^\d{4}-\d{2}-\d{2}$/) fromDate!: string;
+  @IsDateString({ strict: true }) @Matches(/^\d{4}-\d{2}-\d{2}$/) toDate!: string;
+}
+
+class CloudBookingDecisionDto {
+  @IsIn(['CONFIRMED', 'CANCELLED']) status!: 'CONFIRMED' | 'CANCELLED';
+}
 
 @UseGuards(JwtAuthGuard)
 @Controller('lala')
 export class LalaController {
-  constructor(private readonly lala: LalaService) {}
+  constructor(private readonly lala: LalaService, private readonly continuity: ContinuityService) {}
   @Get('hotels') hotels(@CurrentUser('id') uid: string) { return this.lala.listMine(uid); }
+  @Post('hotels/:hotelId/allotments')
+  allot(@CurrentUser('id') uid: string, @Param('hotelId', ParseUUIDPipe) hotelId: string, @Body() body: RoomAllotmentDto) {
+    if (!process.env.CONTINUITY_PEER_URL || (process.env.CONTINUITY_SYNC_TOKEN?.length ?? 0) < 32) {
+      throw new BadRequestException('Configure the cloud sync connection before allocating rooms.');
+    }
+    return this.continuity.grantRoom(uid, { ...body, hotelId });
+  }
+  @Patch('hotels/:hotelId/cloud-requests/:bookingId')
+  decideCloudRequest(
+    @CurrentUser('id') uid: string,
+    @Param('hotelId', ParseUUIDPipe) hotelId: string,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() body: CloudBookingDecisionDto,
+  ) {
+    return this.lala.decideCloudRequest(uid, hotelId, bookingId, body.status);
+  }
   @Patch('hotels/:hotelId/profile') profile(@CurrentUser('id') uid: string, @Param('hotelId') hotelId: string, @Body() body: Record<string, unknown>) { return this.lala.saveProfile(uid, hotelId, body); }
   @Post('hotels/:hotelId/room-types') roomType(@CurrentUser('id') uid: string, @Param('hotelId') hotelId: string, @Body() body: { name: string } & Record<string, unknown>) { return this.lala.saveRoomType(uid, hotelId, body); }
   @Post('hotels/:hotelId/inventory') inventory(@CurrentUser('id') uid: string, @Param('hotelId') hotelId: string, @Body() body: { roomTypeId: string; from: string; to: string; availableRooms: number; rate: number; currency?: string }) { return this.lala.setInventory(uid, hotelId, body); }
