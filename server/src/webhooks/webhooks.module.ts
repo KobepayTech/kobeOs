@@ -7,10 +7,11 @@ import { HotelWalletModule } from '../hotel/hotel-wallet.module';
 import { WebhookController } from './webhook.controller';
 import { WebhookGuard } from './webhook.guard';
 import { WebhookService } from './webhook.service';
+import { LegacySubscriptionReceiptsModule } from '../app-marketplace/legacy-subscription-receipts.module';
 import { PlatformModule } from '../platform/platform.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([WebhookEvent, HotelBooking, HotelRoom]), HotelWalletModule, PlatformModule],
+  imports: [TypeOrmModule.forFeature([WebhookEvent, HotelBooking, HotelRoom]), HotelWalletModule, PlatformModule, LegacySubscriptionReceiptsModule],
   controllers: [WebhookController],
   providers: [WebhookGuard, WebhookService],
   exports: [WebhookService],
