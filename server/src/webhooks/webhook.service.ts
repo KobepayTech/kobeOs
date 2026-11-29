@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { WebhookEvent } from './webhook.entity';
+import { LegacySubscriptionReceiptsService } from '../app-marketplace/legacy-subscription-receipts.service';
 import { PalmPesaCallback } from '../creators/palmpesa.service';
 import { HotelBooking, HotelRoom } from '../hotel/hotel.entity';
 import { HotelWalletService } from '../hotel/hotel-wallet.service';
@@ -47,6 +48,7 @@ export class WebhookService {
     private readonly rooms: Repository<HotelRoom>,
     private readonly hotelWallet: HotelWalletService,
     private readonly events: PlatformEventsService,
+    private readonly subscriptionReceipts: LegacySubscriptionReceiptsService,
   ) {}
 
   async receive(
@@ -97,11 +99,13 @@ export class WebhookService {
     const ref = payload.reference ?? '';
     if (ref.startsWith('lic_') && this.licenseSvc) {
       await this.licenseSvc.handleCallback(payload);
+      if (paymentStatus === 'COMPLETED') await this.subscriptionReceipts.reconcile(ref);
       return;
     }
 
     if (ref.startsWith('msub_') && this.mobileSubSvc) {
       await this.mobileSubSvc.handleCallback(payload);
+      if (paymentStatus === 'COMPLETED') await this.subscriptionReceipts.reconcile(ref);
       return;
     }
 
