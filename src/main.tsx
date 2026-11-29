@@ -12,7 +12,7 @@ import { hydrateTokens } from './lib/api';
  * Apps are reachable two ways:
  *
  *   Path form (works on the apex)        Subdomain form (wildcard DNS)
- *   ��������������������������������     ������������������������������
+ *   ????????????????????????????????     ??????????????????????????????
  *   /tuma                                tuma.kobeapptz.com
  *   /mzigo                               mzigo.kobeapptz.com  (alias: cargo.)
  *   /mzigo/track/{waybill}               mzigo.kobeapptz.com/track/{waybill}
@@ -203,7 +203,7 @@ const mount = (node: ReactNode) => {
 
 if (metaSetupToken) {
   import('./components/MetaSetupPage').then(({ default: MetaSetupPage }) => mount(<MetaSetupPage token={metaSetupToken} />));
-} else if (oauthProvider) {
+} else if (oauthProvider && !subPay) {
   import('./components/OAuthCallback').then(({ default: OAuthCallback }) => mount(<OAuthCallback provider={oauthProvider} />));
 } else if (receptionMatch) {
   import('./public/ReceptionWidget').then(({ default: ReceptionWidget }) => mount(<ReceptionWidget slug={receptionMatch[1]} />));
