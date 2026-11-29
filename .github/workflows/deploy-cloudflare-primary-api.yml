@@ -40,7 +40,7 @@ jobs:
           node <<'NODE'
           require('reflect-metadata');
           const ds = require('./dist/config/data-source').default;
-          ds.setOptions({ migrationsRun: false, synchronize: false, logging: false, entities: ['dist/**/*.entity.js'],
+          ds.setOptions({ migrationsRun: false, migrations: [], synchronize: false, logging: false, entities: ['dist/**/*.entity.js'],
             extra: { ...ds.options.extra, options: '-c default_transaction_read_only=on -c statement_timeout=10000' } });
           const { AdminService } = require('./dist/admin/admin.service');
           const { KobetechService } = require('./dist/admin/kobetech.service');
