@@ -195,7 +195,7 @@ function migrateLegacyRefreshToken(): string | null {
 
 // ── API base URL ──────────────────────────────────────────────────────────────
 
-function isElectronRenderer(): boolean {
+export function isElectronRenderer(): boolean {
   if (typeof window === 'undefined') return false;
   // The preload bridge is the preferred signal, but a packaged Electron
   // window can briefly render before the bridge has finished exposing
