@@ -57,7 +57,7 @@ describe('social account login', () => {
     expect(() => service.verifyOAuthState(service.createOAuthState('google'), 'meta')).toThrow();
   });
 
-  it('does not exchange a Google code without this browser's state cookie', async () => {
+  it('does not exchange a Google code without this browser state cookie', async () => {
     const exchange = jest.spyOn(service, 'googleCodeSignIn');
     const controller = new AuthController(service, {} as never);
     const response = { setHeader: jest.fn(), clearCookie: jest.fn(), redirect: jest.fn() };
