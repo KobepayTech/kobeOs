@@ -31,23 +31,26 @@ jobs:
       - name: Install API dependencies
         working-directory: server
         run: npm ci --legacy-peer-deps --ignore-scripts
+      - name: Compile the same API bundle used in production
+        working-directory: server
+        run: npm run build
       - name: Check the dashboard queries without returning customer records
         working-directory: server
         run: |
           node <<'NODE'
-          require('ts-node/register/transpile-only');
-          const ds = require('./src/config/data-source').default;
-          ds.setOptions({ migrationsRun: false, synchronize: false, logging: false,
+          require('reflect-metadata');
+          const ds = require('./dist/config/data-source').default;
+          ds.setOptions({ migrationsRun: false, synchronize: false, logging: false, entities: ['dist/**/*.entity.js'],
             extra: { ...ds.options.extra, options: '-c default_transaction_read_only=on -c statement_timeout=10000' } });
-          const { AdminService } = require('./src/admin/admin.service');
-          const { KobetechService } = require('./src/admin/kobetech.service');
-          const { AppEntitlement } = require('./src/app-marketplace/app-entitlement.entity');
-          const { AppPaymentReceipt } = require('./src/app-marketplace/app-payment-receipt.entity');
-          const { OsLicense } = require('./src/license/os-license.entity');
-          const { MobileSubscription } = require('./src/mobile-subscription/mobile-subscription.entity');
-          const { User } = require('./src/users/user.entity');
-          const { Company } = require('./src/companies/company.entity');
-          const { Subscription } = require('./src/subscriptions/subscription.entity');
+          const { AdminService } = require('./dist/admin/admin.service');
+          const { KobetechService } = require('./dist/admin/kobetech.service');
+          const { AppEntitlement } = require('./dist/app-marketplace/app-entitlement.entity');
+          const { AppPaymentReceipt } = require('./dist/app-marketplace/app-payment-receipt.entity');
+          const { OsLicense } = require('./dist/license/os-license.entity');
+          const { MobileSubscription } = require('./dist/mobile-subscription/mobile-subscription.entity');
+          const { User } = require('./dist/users/user.entity');
+          const { Company } = require('./dist/companies/company.entity');
+          const { Subscription } = require('./dist/subscriptions/subscription.entity');
           const report = (name, error) => {
             const pg = error.driverError || error;
             const sql = String(error.query || '');
