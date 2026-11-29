@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import type { AppManifest } from '@/os/types';
 export const manifest: AppManifest = {
   id: 'kobetech-admin',
-  name: 'Kobetech Admin',
+  name: 'Kobetech Super Admin',
   description: 'Super admin portal - Subscription management, company onboarding, billing, system health, role management',
   icon: 'Shield',
   category: 'system',
@@ -12,8 +12,7 @@ export const manifest: AppManifest = {
   minWidth: 400,
   minHeight: 350,
   singleton: true,
-  requiresAuth: false,
+  requiresAuth: true,
   permissions: [],
-  subscriptionTier: 'pro',
   component: lazy(() => import('./index')),
 };
