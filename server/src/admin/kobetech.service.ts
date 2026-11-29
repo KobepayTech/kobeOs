@@ -51,7 +51,7 @@ export class KobetechService {
       this.apps.createQueryBuilder('app')
         .select('app.appId', 'appId').addSelect('app.transactionId', 'transactionId')
         .addSelect('app.palmPesaOrderId', 'orderId').addSelect('app.amountTzs', 'amount')
-        .addSelect(`COALESCE(app.callbackPayload->>'status', app.callbackPayload->>'payment_status', 'Awaiting confirmation')`, 'status')
+        .addSelect(`COALESCE(app."callbackPayload"->>'status', app."callbackPayload"->>'payment_status', 'Awaiting confirmation')`, 'status')
         .where('app.provider = :provider AND app.palmPesaOrderId IS NOT NULL', { provider: 'palmpesa' })
         .addSelect(`EXISTS (SELECT 1 FROM app_payment_receipts receipt WHERE receipt."transactionId" = app."transactionId")`, 'recorded')
         .orderBy('app.updatedAt', 'DESC').limit(50).getRawMany(),
@@ -86,7 +86,7 @@ export class KobetechService {
       .addSelect('payment.transactionId', 'transactionId')
       .addSelect('payment.palmPesaOrderId', 'orderId')
       .addSelect('payment.amountTzs', 'amount')
-      .addSelect(`COALESCE(payment.callbackPayload->>'payment_status', 'Awaiting confirmation')`, 'status')
+      .addSelect(`COALESCE(payment."callbackPayload"->>'payment_status', 'Awaiting confirmation')`, 'status')
       .addSelect(`EXISTS (SELECT 1 FROM app_payment_receipts receipt WHERE receipt."transactionId" = payment."transactionId")`, 'recorded')
       .where('payment.transactionId IS NOT NULL AND payment.palmPesaOrderId IS NOT NULL')
       .orderBy('payment.updatedAt', 'DESC').limit(50).getRawMany();
