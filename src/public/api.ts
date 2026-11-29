@@ -123,7 +123,7 @@ export function publicAssetUrl(value?: string | null): string {
  */
 const RESERVED_SUBDOMAINS = new Set([
   'www', 'api', 'app', 'admin', 'desktop', 'staff', 'kobeos', 'docs', 'help', 'status',
-  // Public app subdomains — see APP_SUBDOMAINS below. Listed here too
+  // Public app subdomains - see APP_SUBDOMAINS below. Listed here too
   // so the tenant detector doesn't treat them as a customer slug.
   'tuma', 'mzigo', 'me', 'track', 'posys', 'cargo', 'cargotz',
   // Property module subdomains (#9).
@@ -138,14 +138,14 @@ const RESERVED_SUBDOMAINS = new Set([
  * to lazy-load the matching component.
  */
 export const APP_SUBDOMAINS = {
-  tuma:   'tuma',     // KobeOS · Tuma money tokens
-  mzigo:  'mzigo',    // KobeOS · Mzigo ground cargo (4-role flow)
+  tuma:   'tuma',     // KobeOS � Tuma money tokens
+  mzigo:  'mzigo',    // KobeOS � Mzigo ground cargo (4-role flow)
   me:     'me',       // Customer self-serve portal
   track:  'track',    // Public cargo tracking
   posys:  'posys',    // POSys property + hotel ops (bilingual)
-  cargo:  'mzigo',    // Friendly alias → Mzigo
-  cargotz: 'cargotz', // Cargo TZ — domestic ground transport, standalone
-  // Property module (#9) — reachable from anywhere via subdomain.
+  cargo:  'mzigo',    // Friendly alias  Mzigo
+  cargotz: 'cargotz', // Cargo TZ - domestic ground transport, standalone
+  // Property module (#9) - reachable from anywhere via subdomain.
   property: 'property', // Property management app (standalone)
   estate:  'estate',   // Tenant portal (token-gated)
   pay:     'pay',      // Bank/agent rent-collection panel
@@ -192,13 +192,13 @@ export function buildPublicGuestUrl(
   return `${window.location.origin}/p/${slug}/${locationType}/${encodeURIComponent(locationNumber)}`;
 }
 
-export async function publicApi<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+export async function publicApi<T = unknown>(path: string, init: RequestInit = {}, requiredBase?: string): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 
   const method = (init.method || 'GET').toUpperCase();
   const isRead = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-  const bases = isRead ? PUBLIC_API_BASES : [await chooseWriteBase()];
+  const bases = requiredBase ? [requiredBase] : isRead ? PUBLIC_API_BASES : [await chooseWriteBase()];
   let lastError: Error | null = null;
 
   for (let index = 0; index < bases.length; index += 1) {
@@ -221,8 +221,10 @@ export async function publicApi<T = unknown>(path: string, init: RequestInit = {
         throw error;
       }
 
-      lastHealthyBase = base;
-      lastHealthyAt = Date.now();
+      if (!requiredBase) {
+        lastHealthyBase = base;
+        lastHealthyAt = Date.now();
+      }
       const text = await res.text();
       return (text ? JSON.parse(text) : undefined) as T;
     } catch (error) {

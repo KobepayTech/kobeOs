@@ -1,12 +1,14 @@
 import PropertyListings from './PropertyListings';
 import { useState } from 'react';
-import { Building2, CheckCircle2, Plus } from 'lucide-react';
+import { Building2, CheckCircle2, Plus, Receipt } from 'lucide-react';
+import { useOSStore } from '@/os/store';
 import PropEasy from './PropEasy';
 import PropertyOnboardingWizard from './PropertyOnboardingWizard';
 
 export default function PropertyApp() {
   const [mode, setMode] = useState<'portfolio' | 'onboard' | 'listings'>('portfolio');
   const [created, setCreated] = useState<string | null>(null);
+  const launchApp = useOSStore(state => state.launchApp);
 
   if (mode === 'onboard') {
     return (
@@ -32,6 +34,12 @@ export default function PropertyApp() {
         </div>
         <button type="button" aria-pressed={mode === 'listings'} onClick={() => setMode(mode === 'listings' ? 'portfolio' : 'listings')} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800">
           {mode === 'listings' ? 'Back to portfolio' : 'Online listings'}
+        </button>
+        <button
+          onClick={() => launchApp('property-payments')}
+          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+        >
+          <Receipt className="h-3.5 w-3.5" /> Collections
         </button>
         <button
           onClick={() => setMode('onboard')}

@@ -8,7 +8,9 @@ import {
   Post,
   Query,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
+import { Matches } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -18,11 +20,22 @@ import {
   CreateCollectionPartnerDto,
   CreatePropertyPaymentOrderDto,
   PartnerLoginDto,
+  RegisterCollectionPartnerDto,
   RedeemLegacyPropertyTokenDto,
   RedeemPropertyPaymentOrderDto,
 } from './dto/property-payment-order.dto';
 import { PropertyPaymentOrderService } from './property-payment-order.service';
 import type { PropertyPaymentOrderStatus } from './property-payment-order.entity';
+
+class ScannerInviteDto {
+  @Matches(/^[a-f0-9]{64}$/)
+  invite!: string;
+}
+
+class ScannerCodeDto {
+  @Matches(/^(?:[A-Z0-9]{8,16}|[a-f0-9]{48})$/)
+  code!: string;
+}
 
 @UseGuards(JwtAuthGuard)
 @Controller('property/payment-orders')
@@ -52,6 +65,11 @@ export class PropertyPaymentOrderController {
     @Body() dto: CancelPropertyPaymentOrderDto,
   ) {
     return this.service.cancelOrder(ownerId, id, dto);
+  }
+
+  @Post(':id/balance-code')
+  issueBalanceCode(@CurrentUser('id') ownerId: string, @Param('id') id: string) {
+    return this.service.issueBalanceCode(ownerId, id);
   }
 
   @Get('partners/list')
@@ -89,6 +107,40 @@ export class PropertyPaymentOrderController {
 @Controller('property/collection')
 export class PropertyCollectionPortalController {
   constructor(private readonly service: PropertyPaymentOrderService) {}
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('scanner/pairings')
+  createPairing(@Headers('x-property-agent-session') session: string) {
+    return this.service.createScannerPairing(session ?? '');
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('scanner/claim')
+  claimPairing(@Body() dto: ScannerInviteDto) {
+    return this.service.claimScannerPairing(dto.invite);
+  }
+
+  @Post('scanner/scans')
+  submitScan(@Headers('x-property-scanner') credential: string, @Body() dto: ScannerCodeDto) {
+    return this.service.submitScannerCode(credential ?? '', dto.code);
+  }
+
+  @Throttle({ default: { limit: 45, ttl: 60_000 } })
+  @Post('scanner/pairings/:id/next')
+  nextScan(@Headers('x-property-agent-session') session: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.pollScannerPairing(session ?? '', id);
+  }
+
+  @Delete('scanner/pairings/:id')
+  removePairing(@Headers('x-property-agent-session') session: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.removeScannerPairing(session ?? '', id);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('register')
+  register(@Body() dto: RegisterCollectionPartnerDto) {
+    return this.service.registerPartner(dto);
+  }
 
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('login')

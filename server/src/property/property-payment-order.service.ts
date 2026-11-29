@@ -7,9 +7,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import {
   createHmac,
+  createHash,
   randomBytes,
   randomInt,
   scryptSync,
@@ -26,13 +27,42 @@ import {
   CreateCollectionPartnerDto,
   CreatePropertyPaymentOrderDto,
   PartnerLoginDto,
+  RegisterCollectionPartnerDto,
   RedeemLegacyPropertyTokenDto,
   RedeemPropertyPaymentOrderDto,
 } from './dto/property-payment-order.dto';
 import { PosysService } from './posys.service';
+import { PropertyScannerPairing } from './property-scanner.entity';
+import { InboundPayment, SmsDevice } from '../mobile-money/mobile-money.entity';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const NETWORK_PARTNER_OWNER = '00000000-0000-0000-0000-000000000000';
+const NETWORK_PARTNER_PREFIX = 'NET-';
+const VERIFIED_CHANNELS = ['BANK', 'MOBILE_MONEY'];
+const scannerHash = (secret: string) => createHash('sha256').update(secret).digest('hex');
+
+export function assertPropertySettlement(
+  payment: InboundPayment | null,
+  order: Pick<PropertyPaymentOrder, 'code' | 'currency'>,
+  amount: number,
+  channel: string,
+): asserts payment is InboundPayment {
+  if (!payment || !payment.deviceId || payment.transactionId.startsWith('SMS-')
+    || payment.direction !== 'RECEIVED' || payment.status !== 'RECEIVED') {
+    throw new BadRequestException('No confirmed inbound payment matches this transaction reference');
+  }
+  if (payment.consumedBy || payment.consumedRef) {
+    throw new ConflictException('This transaction has already been allocated');
+  }
+  const providers = channel === 'BANK' ? ['NBC', 'CRDB', 'BANK'] : ['MPESA'];
+  if (!providers.includes(payment.provider) || payment.currency !== order.currency || Number(payment.amount) !== amount) {
+    throw new BadRequestException('Inbound payment channel, currency or amount does not match');
+  }
+  if (payment.reference.trim().toUpperCase() !== order.code) {
+    throw new BadRequestException('The inbound payment must include this property payment code as its reference');
+  }
+}
 
 interface PartnerSession {
   partnerId: string;
@@ -129,6 +159,9 @@ export class PropertyPaymentOrderService {
 
   async createPartner(ownerId: string, dto: CreateCollectionPartnerDto) {
     const partnerCode = dto.partnerCode.trim().toUpperCase();
+    if (partnerCode.startsWith(NETWORK_PARTNER_PREFIX) && ownerId !== NETWORK_PARTNER_OWNER) {
+      throw new BadRequestException('This partner code prefix is reserved');
+    }
     if (dto.pin.length < 4) throw new BadRequestException('Partner PIN must be at least 4 characters');
     const duplicate = await this.partners.findOne({ where: { ownerId, partnerCode } });
     if (duplicate) throw new ConflictException(`Partner code ${partnerCode} already exists`);
@@ -145,6 +178,65 @@ export class PropertyPaymentOrderService {
     }));
     const { pinHash: _secret, ...safe } = partner;
     return safe;
+  }
+
+  async registerPartner(dto: RegisterCollectionPartnerDto) {
+    const partnerCode = NETWORK_PARTNER_PREFIX + code(20);
+    if (await this.partners.existsBy({ partnerCode })) {
+      throw new ConflictException('Could not allocate a partner code. Please retry.');
+    }
+    return this.createPartner(NETWORK_PARTNER_OWNER, { ...dto, partnerCode });
+  }
+
+  async createScannerPairing(sessionToken: string) {
+    const { partner } = await this.partnerFromSession(sessionToken);
+    const invite = randomBytes(32).toString('hex');
+    const repo = this.dataSource.getRepository(PropertyScannerPairing);
+    const pairing = await repo.save(repo.create({
+      partnerId: partner.id, credentialHash: scannerHash(invite),
+      inviteExpiresAt: new Date(Date.now() + 5 * 60_000),
+    }));
+    return { id: pairing.id, invite };
+  }
+
+  async claimScannerPairing(invite: string) {
+    const credential = randomBytes(32).toString('hex');
+    const result = await this.dataSource.getRepository(PropertyScannerPairing).createQueryBuilder()
+      .update().set({ credentialHash: scannerHash(credential), inviteExpiresAt: null })
+      .where('"credentialHash" = :hash AND "inviteExpiresAt" > now()', { hash: scannerHash(invite) })
+      .execute();
+    if (!result.affected) throw new UnauthorizedException('Pairing link has expired or already been used');
+    return { credential };
+  }
+
+  async submitScannerCode(credential: string, code: string) {
+    const result = await this.dataSource.getRepository(PropertyScannerPairing).createQueryBuilder()
+      .update().set({ scanCode: code, scanExpiresAt: new Date(Date.now() + 60_000) })
+      .where('"credentialHash" = :hash AND "inviteExpiresAt" IS NULL', { hash: scannerHash(credential) })
+      .andWhere('("scanExpiresAt" IS NULL OR "scanExpiresAt" <= now())')
+      .execute();
+    if (!result.affected) throw new ConflictException('Pairing unavailable or the previous scan is still waiting');
+    return { sent: true };
+  }
+
+  async pollScannerPairing(sessionToken: string, id: string) {
+    const { partner } = await this.partnerFromSession(sessionToken);
+    return this.dataSource.transaction(async manager => {
+      const repo = manager.getRepository(PropertyScannerPairing);
+      const pairing = await repo.findOne({ where: { id, partnerId: partner.id }, lock: { mode: 'pessimistic_write' } });
+      if (!pairing) throw new NotFoundException('Scanner pairing not found');
+      const paired = pairing.inviteExpiresAt === null;
+      const expired = !paired && pairing.inviteExpiresAt!.getTime() <= Date.now();
+      const code = pairing.scanExpiresAt && pairing.scanExpiresAt.getTime() > Date.now() ? pairing.scanCode : '';
+      if (pairing.scanCode) await repo.update(pairing.id, { scanCode: '', scanExpiresAt: null });
+      return { paired, expired, code };
+    });
+  }
+
+  async removeScannerPairing(sessionToken: string, id: string) {
+    const { partner } = await this.partnerFromSession(sessionToken);
+    await this.dataSource.getRepository(PropertyScannerPairing).delete({ id, partnerId: partner.id });
+    return { removed: true };
   }
 
   async listPartners(ownerId: string) {
@@ -209,7 +301,7 @@ export class PropertyPaymentOrderService {
         throw new BadRequestException(`Expected amount exceeds the unpaid charge balance of ${maximum}`);
       }
       const duplicate = await this.orders.findOne({
-        where: { ownerId, chargeId: charge.id, status: 'ACTIVE' },
+        where: { ownerId, chargeId: charge.id, status: In(['ACTIVE', 'PARTIALLY_PAID']) },
       });
       if (duplicate) throw new ConflictException(`Active payment order ${duplicate.code} already exists for this charge`);
     }
@@ -223,7 +315,7 @@ export class PropertyPaymentOrderService {
       try {
         return await this.orders.save(this.orders.create({
           ownerId,
-          code: code(10),
+          code: `RNT${code(10)}`,
           publicToken: randomBytes(24).toString('hex'),
           tenantId: tenant.id,
           unitId: unit.id,
@@ -283,6 +375,31 @@ export class PropertyPaymentOrderService {
     return this.orders.save(order);
   }
 
+  async issueBalanceCode(ownerId: string, id: string) {
+    return this.dataSource.transaction(async manager => {
+      const repo = manager.getRepository(PropertyPaymentOrder);
+      const order = await repo.findOne({ where: { ownerId, id }, lock: { mode: 'pessimistic_write' } });
+      if (!order) throw new NotFoundException('Payment order not found');
+      if (order.status !== 'PARTIALLY_PAID' || Number(order.paidAmount) >= Number(order.expectedAmount)) {
+        throw new BadRequestException('This order is not waiting for a new balance code');
+      }
+      const remaining = Number((Number(order.expectedAmount) - Number(order.paidAmount)).toFixed(4));
+      const successor = await repo.save(repo.create({
+        ownerId, code: `RNT${code(10)}`, publicToken: randomBytes(24).toString('hex'),
+        tenantId: order.tenantId, unitId: order.unitId, chargeId: order.chargeId,
+        invoiceReference: order.invoiceReference, expectedAmount: remaining, paidAmount: 0,
+        currency: order.currency, allowedVariance: 0, partialAllowed: order.partialAllowed,
+        allowedChannels: order.allowedChannels, assignedPartnerId: order.assignedPartnerId,
+        status: 'ACTIVE', expiresAt: new Date(Date.now() + 7 * 86_400_000),
+      }));
+      order.status = 'CANCELLED';
+      order.cancelledAt = new Date();
+      order.cancellationReason = `Replaced by balance code ${successor.code}`;
+      await repo.save(order);
+      return successor;
+    });
+  }
+
   async lookupForPartner(sessionToken: string, codeOrToken: string) {
     const { partner } = await this.partnerFromSession(sessionToken);
     const key = codeOrToken.trim().toUpperCase();
@@ -291,7 +408,9 @@ export class PropertyPaymentOrderService {
         ? { publicToken: codeOrToken.trim() }
         : { code: key },
     });
-    if (!order || order.ownerId !== partner.ownerId) throw new NotFoundException('Payment order not found');
+    if (!order || (partner.ownerId !== NETWORK_PARTNER_OWNER && order.ownerId !== partner.ownerId)) {
+      throw new NotFoundException('Payment order not found');
+    }
     if (order.assignedPartnerId && order.assignedPartnerId !== partner.id) {
       throw new UnauthorizedException('This payment order is assigned to another collection partner');
     }
@@ -312,7 +431,7 @@ export class PropertyPaymentOrderService {
       status: derivedStatus,
       payer: {
         name: tenant?.name || 'Tenant',
-        phone: tenant?.phone || '',
+        phone: partner.ownerId === NETWORK_PARTNER_OWNER ? '' : tenant?.phone || '',
       },
       property: {
         name: property?.name || '',
@@ -326,7 +445,9 @@ export class PropertyPaymentOrderService {
       currency: order.currency,
       partialAllowed: order.partialAllowed,
       allowedVariance: Number(order.allowedVariance),
-      allowedChannels: order.allowedChannels,
+      allowedChannels: partner.ownerId === NETWORK_PARTNER_OWNER
+        ? order.allowedChannels.filter(channel => VERIFIED_CHANNELS.includes(channel))
+        : order.allowedChannels,
       expiresAt: order.expiresAt,
       partner: { name: partner.name, type: partner.type, branch: partner.branch },
     };
@@ -346,7 +467,9 @@ export class PropertyPaymentOrderService {
           key: codeOrToken.length > 16 ? codeOrToken.trim() : codeOrToken.trim().toUpperCase(),
         })
         .getOne();
-      if (!order || order.ownerId !== partner.ownerId) throw new NotFoundException('Payment order not found');
+      if (!order || (partner.ownerId !== NETWORK_PARTNER_OWNER && order.ownerId !== partner.ownerId)) {
+        throw new NotFoundException('Payment order not found');
+      }
       if (order.assignedPartnerId && order.assignedPartnerId !== partner.id) {
         throw new UnauthorizedException('This payment order is assigned to another collection partner');
       }
@@ -355,7 +478,9 @@ export class PropertyPaymentOrderService {
         where: { ownerId: order.ownerId, idempotencyKey: dto.idempotencyKey },
       });
       if (existing) {
-        if (existing.orderId !== order.id) throw new ConflictException('Idempotency key already used for another payment');
+        if (existing.orderId !== order.id || existing.partnerId !== partner.id) {
+          throw new ConflictException('Idempotency key already used for another payment');
+        }
         return this.receiptFor(manager, existing, order, partner);
       }
 
@@ -364,11 +489,18 @@ export class PropertyPaymentOrderService {
         await orderRepo.save(order);
         throw new BadRequestException('Payment order has expired');
       }
-      if (!['ACTIVE', 'PARTIALLY_PAID'].includes(order.status)) {
+      if (order.status === 'PARTIALLY_PAID') {
+        throw new BadRequestException('Ask the property team for a new code for the remaining balance');
+      }
+      if (order.status !== 'ACTIVE') {
         throw new BadRequestException(`Payment order is ${order.status.toLowerCase()}`);
       }
       if (!order.allowedChannels.includes(dto.channel)) {
         throw new BadRequestException(`${dto.channel} is not allowed for this payment order`);
+      }
+      const requiresSettlement = VERIFIED_CHANNELS.includes(dto.channel);
+      if (partner.ownerId === NETWORK_PARTNER_OWNER && !requiresSettlement) {
+        throw new BadRequestException('Network partners can collect through a verified bank or mobile-money transaction');
       }
 
       const expected = Number(order.expectedAmount);
@@ -377,6 +509,24 @@ export class PropertyPaymentOrderService {
       if (amount > remaining) throw new BadRequestException(`Overpayment is not allowed. Remaining amount is ${remaining}`);
       if (!order.partialAllowed && amount < Math.max(0, remaining - Number(order.allowedVariance))) {
         throw new BadRequestException(`Partial payment is not allowed. Collect ${remaining} ${order.currency}`);
+      }
+
+      const inboundRepo = manager.getRepository(InboundPayment);
+      let inbound: InboundPayment | null = null;
+      if (requiresSettlement) {
+        const reference = dto.reference?.trim();
+        if (!reference) throw new BadRequestException('Enter the bank or mobile-money transaction ID');
+        inbound = await inboundRepo.findOne({
+          where: { ownerId: order.ownerId, transactionId: reference.toUpperCase() },
+          lock: { mode: 'pessimistic_write' },
+        });
+        assertPropertySettlement(inbound, order, amount, dto.channel);
+        const device = await manager.getRepository(SmsDevice).existsBy({
+          ownerId: order.ownerId,
+          deviceId: inbound.deviceId,
+          purpose: 'property',
+        });
+        if (!device) throw new BadRequestException('The payment was not received through the property payment inbox');
       }
 
       const nextPaid = alreadyPaid + amount;
@@ -401,6 +551,12 @@ export class PropertyPaymentOrderService {
         status: 'CONFIRMED',
         receivedAt: new Date(),
       }));
+      if (inbound) {
+        inbound.status = 'PROCESSED';
+        inbound.consumedBy = 'property';
+        inbound.consumedRef = redemption.id;
+        await inboundRepo.save(inbound);
+      }
 
       let charge: RentCharge | null = null;
       if (order.chargeId) {
@@ -409,7 +565,11 @@ export class PropertyPaymentOrderService {
           .where('charge.ownerId = :ownerId AND charge.id = :id', { ownerId: order.ownerId, id: order.chargeId })
           .getOne();
         if (!charge) throw new NotFoundException('Linked rent charge not found');
-        charge.amountPaid = Math.min(Number(charge.amount), Number(charge.amountPaid) + amount);
+        const chargePaid = Number(charge.amountPaid) + amount;
+        if (charge.status === 'waived' || chargePaid > Number(charge.amount)) {
+          throw new ConflictException('The linked rent charge no longer has enough outstanding balance');
+        }
+        charge.amountPaid = chargePaid;
         charge.status = Number(charge.amountPaid) >= Number(charge.amount) ? 'paid' : 'partial';
         await manager.getRepository(RentCharge).save(charge);
       }
@@ -532,7 +692,9 @@ export class PropertyPaymentOrderService {
       const amount = Number(redemption.amount);
       order.paidAmount = Math.max(0, Number(order.paidAmount) - amount);
       order.paidAt = null;
-      order.status = Number(order.paidAmount) > 0 ? 'PARTIALLY_PAID' : 'ACTIVE';
+      if (order.status !== 'CANCELLED') {
+        order.status = Number(order.paidAmount) > 0 ? 'PARTIALLY_PAID' : 'ACTIVE';
+      }
       await orderRepo.save(order);
 
       if (order.chargeId) {
