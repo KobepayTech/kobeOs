@@ -344,7 +344,7 @@ function CashierPortal({ code: initialCode = '' }: { code?: string }) {
 
   if (!session) {
     return (
-      <div className="min-h-[100dvh] bg-slate-100 p-4 grid place-items-center" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+      <div data-surface="light" className="min-h-[100dvh] bg-slate-100 p-4 grid place-items-center text-slate-900" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
         <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl">
           <div className="bg-slate-950 px-6 py-7 text-white">
             <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-white/10"><Landmark className="h-6 w-6" /></div>
@@ -389,7 +389,7 @@ function CashierPortal({ code: initialCode = '' }: { code?: string }) {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-slate-100 text-slate-900" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+    <div data-surface="light" className="min-h-[100dvh] bg-slate-100 text-slate-900" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center gap-3">
           <div className={`grid h-10 w-10 place-items-center rounded-xl text-white ${session.partner.type === 'BANK' ? 'bg-blue-700' : 'bg-emerald-600'}`}>{session.partner.type === 'BANK' ? <Building2 className="h-5 w-5" /> : <UserRound className="h-5 w-5" />}</div>
