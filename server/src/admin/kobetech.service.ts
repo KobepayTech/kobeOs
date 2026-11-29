@@ -25,6 +25,7 @@ export class KobetechService {
   ) {}
 
   async overview() {
+    const receiptMonth = `to_char(receipt.recordedAt AT TIME ZONE 'Africa/Dar_es_Salaam', 'YYYY-MM')`;
     const [teams, ownership, services, modules, revenue, monthly, receipts, appOrders, mobile, audit, licenses, mobileOrders] = await Promise.all([
       this.db.getRepository(KobetechTeam).find({ order: { department: 'ASC', name: 'ASC' } }),
       this.db.getRepository(KobetechModuleOwner).find(),
@@ -43,10 +44,10 @@ export class KobetechService {
         .addSelect('COUNT(*)::int', 'count')
         .groupBy('receipt.appId').addGroupBy('receipt.currency').addGroupBy('receipt.provider').getRawMany(),
       this.receipts.createQueryBuilder('receipt')
-        .select(`to_char(receipt.recordedAt AT TIME ZONE 'Africa/Dar_es_Salaam', 'YYYY-MM')`, 'month')
+        .select(receiptMonth, 'month')
         .addSelect('receipt.currency', 'currency').addSelect('SUM(receipt.amount)', 'amount')
         .where(`receipt.recordedAt >= NOW() - INTERVAL '12 months'`)
-        .groupBy('1').addGroupBy('receipt.currency').orderBy('1', 'DESC').getRawMany(),
+        .groupBy(receiptMonth).addGroupBy('receipt.currency').orderBy('"month"', 'DESC').getRawMany(),
       this.receipts.find({ take: 50, order: { recordedAt: 'DESC' } }),
       this.apps.createQueryBuilder('app')
         .select('app.appId', 'appId').addSelect('app.transactionId', 'transactionId')
