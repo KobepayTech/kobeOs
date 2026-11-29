@@ -15,7 +15,8 @@ import {
 import { PalmPesaService, type PalmPesaCallback } from '../creators/palmpesa.service';
 import { PayPalCheckoutService } from './paypal-checkout.service';
 
-const TRIAL_MS = 14 * 86_400_000;
+const DAY_MS = 86_400_000;
+const TRIAL_MS = 14 * DAY_MS;
 const PAID_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_PRICE_TZS = 25_000;
 const APP_PRICE_USD = 10;
