@@ -23,6 +23,8 @@ jobs:
       DB_PASSWORD: ${{ secrets.PRIMARY_API_DB_PASSWORD || secrets.DB_PASSWORD || secrets.KOBE_SHARED_DB_PASSWORD }}
       DB_DATABASE: ${{ secrets.PRIMARY_API_DB_DATABASE || 'neondb' }}
       DB_SSL: 'true'
+      FOUNDER_ID: ${{ vars.KOBETECH_SUPER_ADMIN_IDS }}
+      CLOUD_ADMIN_PASSWORD: ${{ secrets.CLOUD_ADMIN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,6 +71,32 @@ jobs:
             for (const [name, query] of [['platform counts', () => admin.getStats()], ['founder overview', () => overview.overview()]]) {
               try { await query(); console.log(name + ': passed'); }
               catch (error) { report(name, error); }
+            }
+            try {
+              const founderId = String(process.env.FOUNDER_ID || '').trim();
+              const password = String(process.env.CLOUD_ADMIN_PASSWORD || '').trim();
+              if (!/^[a-f0-9-]{36}$/i.test(founderId) || !password) throw new Error('missing verification configuration');
+              const [founder] = await ds.query("SELECT email FROM users WHERE id = $1 AND role = 'admin'", [founderId]);
+              if (!founder?.email) throw new Error('configured founder is unavailable');
+              const base = 'https://api.kobeapptz.com/api';
+              const login = await fetch(base + '/auth/login', { method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ identifier: founder.email, email: founder.email, password }), signal: AbortSignal.timeout(30000) });
+              console.log('Founder login HTTP', login.status);
+              if (!login.ok) throw new Error('founder login did not succeed');
+              const { accessToken, user } = await login.json();
+              if (!accessToken || user?.id !== founderId) throw new Error('founder identity was not verified');
+              const overviewResponse = await fetch(base + '/kobetech/overview', {
+                headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(30000) });
+              console.log('Founder overview HTTP', overviewResponse.status);
+              if (!overviewResponse.ok) throw new Error('founder overview did not succeed');
+              const overviewData = await overviewResponse.json();
+              if (!Array.isArray(overviewData.teams) || !Array.isArray(overviewData.monthly)) throw new Error('overview shape mismatch');
+              console.log('Founder dashboard: verified');
+              console.log('PalmPesa configuration present:', overviewData.palmPesaConfigured === true);
+            } catch (error) {
+              console.error('Authenticated production verification failed');
+              process.exitCode = 1;
             }
             await ds.destroy();
           })().catch(error => report('diagnostics bootstrap', error));
