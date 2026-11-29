@@ -201,7 +201,9 @@ const mount = (node: ReactNode) => {
   });
 };
 
-if (metaSetupToken) {
+if (pathname === '/kobetech-admin' || pathname === '/kobetech-admin/') {
+  import('./apps/kobetech-admin').then(({ default: KobetechAdmin }) => mount(<KobetechAdmin />));
+} else if (metaSetupToken) {
   import('./components/MetaSetupPage').then(({ default: MetaSetupPage }) => mount(<MetaSetupPage token={metaSetupToken} />));
 } else if (oauthProvider) {
   import('./components/OAuthCallback').then(({ default: OAuthCallback }) => mount(<OAuthCallback provider={oauthProvider} />));
