@@ -1,10 +1,10 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Building2, Hotel, LayoutGrid, Wallet, BookOpen, TrendingUp, Plus, Copy, Check, Search, ScanLine,
   CheckCircle2, XCircle, AlertTriangle, ArrowLeft, Clock, KeyRound, Share2, RefreshCw, ChevronRight,
-  Bell, Pencil, Smartphone, LogIn, LogOut, BedDouble, Users, MessageCircle, Layers
+  Bell, Pencil, LogIn, LogOut, BedDouble, Users, MessageCircle, Layers
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useOSStore } from "@/os/store";
