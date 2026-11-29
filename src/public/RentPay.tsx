@@ -18,7 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import { publicApi } from './api';
+import { accountApiBase } from '@/lib/api';
 import { useQRScanner } from '@/hooks/useQRScanner';
+import { CashierPhonePairing, PropertyPhoneScanner } from './PropertyPhoneScanner';
 import { usePwaManifest } from '@/hooks/usePwaManifest';
 
 type Channel = 'CASH' | 'BANK' | 'MOBILE_MONEY' | 'CARD';
@@ -103,10 +105,20 @@ interface CollectionReceipt {
 }
 
 const SESSION_KEY = 'kobe-property-collection-session';
+const collectionApiBase = () => window.location.hostname === 'pay.kobeapptz.com'
+  ? 'https://api.kobeapptz.com/api'
+  : accountApiBase();
 const money = (amount: number, currency = 'TZS') => `${currency} ${Number(amount || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const requestKey = () => globalThis.crypto?.randomUUID?.() || `collect-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-export default function RentPay({ code: initialCode = '' }: { code?: string }) {
+export default function RentPay({ code }: { code?: string }) {
+  if (new URLSearchParams(window.location.search).has('phone-scanner')) {
+    return <PropertyPhoneScanner apiBase={collectionApiBase()} extractCode={extractCode} />;
+  }
+  return <CashierPortal code={code} />;
+}
+
+function CashierPortal({ code: initialCode = '' }: { code?: string }) {
   usePwaManifest({
     name: 'Kobe Property Cashier',
     shortName: 'Property Cashier',
@@ -135,12 +147,34 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
   const [phase, setPhase] = useState<'login' | 'ready' | 'looking' | 'found' | 'collecting' | 'done'>(session ? 'ready' : 'login');
   const [error, setError] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [registrationBusy, setRegistrationBusy] = useState(false);
+  const [registeredCode, setRegisteredCode] = useState('');
+
+  async function registerPartner(data: FormData) {
+    setError(null);
+    setRegistrationBusy(true);
+    try {
+      const partner = await publicApi<{ partnerCode: string }>('/property/collection/register', {
+        method: 'POST',
+        body: JSON.stringify(Object.fromEntries(data)),
+      }, collectionApiBase());
+      setPartnerCode(partner.partnerCode);
+      setRegisteredCode(partner.partnerCode);
+      setPin('');
+      setRegistering(false);
+    } catch (reason) {
+      setError(friendly(reason));
+    } finally {
+      setRegistrationBusy(false);
+    }
+  }
 
   const call = useCallback(<T,>(path: string, init: RequestInit = {}) => {
     if (!session) throw new Error('Collection partner login is required.');
     const headers = new Headers(init.headers);
     headers.set('x-property-agent-session', session.sessionToken);
-    return publicApi<T>(path, { ...init, headers });
+    return publicApi<T>(path, { ...init, headers }, collectionApiBase());
   }, [session]);
 
   const login = async () => {
@@ -154,7 +188,7 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
       const value = await publicApi<PartnerSession>('/property/collection/login', {
         method: 'POST',
         body: JSON.stringify({ partnerCode: partnerCode.trim().toUpperCase(), pin }),
-      });
+      }, collectionApiBase());
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(value));
       setSession(value);
       setPin('');
@@ -238,6 +272,10 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
       setError('Enter the amount received.');
       return;
     }
+    if ((channel === 'BANK' || channel === 'MOBILE_MONEY') && !reference.trim()) {
+      setError('Enter the transaction ID from the bank or mobile-money receipt.');
+      return;
+    }
     if (received > order.remainingAmount) {
       setError(`Overpayment is not allowed. Remaining amount is ${money(order.remainingAmount, order.currency)}.`);
       return;
@@ -258,7 +296,7 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
           receiptId: `${legacy.code}-${idempotencyKey.slice(0, 8)}`,
           orderCode: legacy.code,
           payerName: order.payer.name,
-          unitNumber: order.property.unit || '—',
+          unitNumber: order.property.unit || '-',
           amount: received,
           currency: legacy.currency,
           channel: 'CASH',
@@ -302,7 +340,7 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
     setPhase('ready');
   };
 
-  const canCollect = useMemo(() => order && ['ACTIVE', 'PARTIALLY_PAID'].includes(order.status), [order]);
+  const canCollect = useMemo(() => order && (order.status === 'ACTIVE' || (order.legacyToken && order.status === 'PARTIALLY_PAID')), [order]);
 
   if (!session) {
     return (
@@ -313,13 +351,38 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
             <h1 className="text-xl font-extrabold">Property Collection Portal</h1>
             <p className="mt-1 text-sm text-slate-300">Secure login for registered banks and collection agents.</p>
           </div>
-          <div className="space-y-4 p-6">
+          {registering ? (
+            <form className="space-y-4 p-6" onSubmit={event => {
+              event.preventDefault();
+              if (!registrationBusy) void registerPartner(new FormData(event.currentTarget));
+            }}>
+              <label className="block text-sm font-semibold">Bank or agent name
+                <input name="name" required maxLength={120} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" />
+              </label>
+              <label className="block text-sm font-semibold">Account type
+                <select name="type" className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3">
+                  <option value="BANK">Bank</option><option value="AGENT">Collection agent</option>
+                </select>
+              </label>
+              <label className="block text-sm font-semibold">Branch (optional)
+                <input name="branch" maxLength={120} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" />
+              </label>
+              <label className="block text-sm font-semibold">Choose a PIN (8-12 digits)
+                <input name="pin" type="password" autoComplete="new-password" inputMode="numeric" pattern="[0-9]{8,12}" required className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" />
+              </label>
+              {error && <ErrorBox message={error} />}
+              <button disabled={registrationBusy} className="h-11 w-full rounded-xl bg-blue-600 font-bold text-white disabled:opacity-50">Create partner account</button>
+              <button type="button" disabled={registrationBusy} className="w-full text-sm font-bold text-blue-700" onClick={() => { setError(null); setRegistering(false); }}>Back to login</button>
+            </form>
+          ) : <div className="space-y-4 p-6">
+            {registeredCode && <p role="status" className="break-all rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Save your partner code <strong>{registeredCode}</strong>. Sign in with the PIN you chose.</p>}
             <label className="block"><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Partner code</span><input value={partnerCode} onChange={(e) => setPartnerCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') void login(); }} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3 font-mono tracking-wider outline-none focus:border-blue-500" placeholder="BANK-DAR-01" /></label>
             <label className="block"><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">PIN</span><input type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void login(); }} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3 text-lg tracking-[0.3em] outline-none focus:border-blue-500" /></label>
             <button onClick={login} disabled={phase === 'looking'} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 font-extrabold text-white hover:bg-blue-500 disabled:opacity-50">{phase === 'looking' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}Secure login</button>
             {error && <ErrorBox message={error} />}
+            <button type="button" disabled={phase === 'looking'} onClick={() => { setError(null); setRegistering(true); }} className="w-full text-sm font-bold text-blue-700">Register as a bank or agent</button>
             <p className="text-center text-[11px] text-slate-400">Every collection is linked to the logged-in partner, reconciled, and protected against duplicate submission.</p>
-          </div>
+          </div>}
         </div>
       </div>
     );
@@ -330,7 +393,7 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center gap-3">
           <div className={`grid h-10 w-10 place-items-center rounded-xl text-white ${session.partner.type === 'BANK' ? 'bg-blue-700' : 'bg-emerald-600'}`}>{session.partner.type === 'BANK' ? <Building2 className="h-5 w-5" /> : <UserRound className="h-5 w-5" />}</div>
-          <div className="min-w-0 flex-1"><div className="truncate text-sm font-extrabold">{session.partner.name}</div><div className="text-[11px] text-slate-500">{session.partner.type === 'BANK' ? 'Bank portal' : 'Agent portal'} · {session.partner.branch || session.partner.partnerCode}</div></div>
+          <div className="min-w-0 flex-1"><div className="truncate text-sm font-extrabold">{session.partner.name}</div><div className="text-[11px] text-slate-500">{session.partner.type === 'BANK' ? 'Bank portal' : 'Agent portal'} � {session.partner.branch || session.partner.partnerCode}</div></div>
           <button onClick={logout} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"><LogOut className="h-3.5 w-3.5" />Logout</button>
         </div>
       </header>
@@ -341,6 +404,8 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
             <div className="mb-4 text-center"><div className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-blue-50 text-blue-600"><QrCode className="h-6 w-6" /></div><h2 className="text-lg font-extrabold">Scan or enter payment token</h2><p className="text-xs text-slate-500">The verified payer, property, unit, and exact amount will load before collection.</p></div>
             <div className="flex gap-2"><div className="relative min-w-0 flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={orderCode} onChange={(e) => setOrderCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') void lookup(orderCode); }} className="h-12 w-full rounded-xl border border-slate-300 pl-9 pr-3 font-mono text-lg tracking-widest outline-none focus:border-blue-500" placeholder="ABCD2345XY" /></div><button onClick={() => void lookup(orderCode)} disabled={phase === 'looking'} className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600 text-white disabled:opacity-50">{phase === 'looking' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}</button></div>
             <button onClick={() => setScannerOpen(true)} className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 font-extrabold text-white hover:bg-slate-800"><Camera className="h-5 w-5" />Scan QR with camera</button>
+            <CashierPhonePairing key={session.partner.id} partnerId={session.partner.id} request={call}
+              ready={phase === 'ready'} onScan={value => { setOrderCode(value); void lookup(value); }} />
             {error && <div className="mt-3"><ErrorBox message={error} /></div>}
           </div>
         )}
@@ -351,7 +416,7 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
               <div className="flex items-center justify-between border-b border-slate-200 bg-slate-950 px-5 py-4 text-white"><div><div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{order.legacyToken ? 'Payment token' : 'Payment order'}</div><div className="font-mono text-xl font-extrabold tracking-wider">{order.code}</div></div><Status status={order.status} /></div>
               <div className="space-y-4 p-5">
                 <button onClick={reset} className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-800"><ArrowLeft className="h-3.5 w-3.5" />Different token</button>
-                <div className="grid grid-cols-2 gap-4 rounded-2xl bg-slate-50 p-4 text-sm"><Field label="Payer" value={order.payer.name} /><Field label="Mobile" value={order.payer.phone || '—'} /><Field label="Property" value={order.property.name || '—'} /><Field label="Unit" value={order.property.unit || '—'} /><Field label="Invoice" value={order.invoiceReference || '—'} /><Field label="Expires" value={new Date(order.expiresAt).toLocaleString()} /></div>
+                <div className="grid grid-cols-2 gap-4 rounded-2xl bg-slate-50 p-4 text-sm"><Field label="Payer" value={order.payer.name} /><Field label="Mobile" value={order.payer.phone || '-'} /><Field label="Property" value={order.property.name || '-'} /><Field label="Unit" value={order.property.unit || '-'} /><Field label="Invoice" value={order.invoiceReference || '-'} /><Field label="Expires" value={new Date(order.expiresAt).toLocaleString()} /></div>
                 <div className="grid grid-cols-3 gap-2"><AmountCard label="Expected" value={money(order.expectedAmount, order.currency)} /><AmountCard label="Already paid" value={money(order.paidAmount, order.currency)} /><AmountCard label="Remaining" value={money(order.remainingAmount, order.currency)} strong /></div>
                 {!canCollect && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">This order is {order.status.toLowerCase()} and cannot accept another payment.</div>}
               </div>
@@ -359,11 +424,15 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
 
             <aside className="h-fit rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
               <h3 className="font-extrabold">Confirm collection</h3>
-              <p className="mt-1 text-xs text-slate-500">Allowed channels and payment rules come from the landlord’s order.</p>
+              <p className="mt-1 text-xs text-slate-500">Allowed channels and payment rules come from the landlord's order.</p>
               <label className="mt-4 block"><span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Amount received ({order.currency})</span><input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" disabled={!canCollect} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3 text-lg font-extrabold outline-none focus:border-blue-500 disabled:bg-slate-100" /></label>
               <div className="mt-3 grid grid-cols-2 gap-2">{order.allowedChannels.map((item) => { const Icon = channelIcon(item); return <button key={item} onClick={() => setChannel(item)} disabled={!canCollect} className={`flex h-12 items-center justify-center gap-1.5 rounded-xl border text-xs font-extrabold ${channel === item ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'} disabled:opacity-40`}><Icon className="h-4 w-4" />{channelLabel(item)}</button>; })}</div>
-              <input value={reference} onChange={(e) => setReference(e.target.value)} disabled={!canCollect} placeholder="Transaction / deposit reference" className="mt-3 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-blue-500 disabled:bg-slate-100" />
-              <button onClick={collect} disabled={!canCollect || !channel || phase === 'collecting'} className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 font-extrabold text-white hover:bg-emerald-500 disabled:opacity-40">{phase === 'collecting' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{phase === 'collecting' ? 'Recording safely…' : 'Confirm payment'}</button>
+              <label className="mt-3 block text-xs font-bold text-slate-700">
+                {channel === 'BANK' || channel === 'MOBILE_MONEY' ? 'Provider transaction ID' : 'Transaction reference'}
+                <input value={reference} onChange={(e) => setReference(e.target.value)} disabled={!canCollect} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-blue-500 disabled:bg-slate-100" />
+              </label>
+              {(channel === 'BANK' || channel === 'MOBILE_MONEY') && <p className="mt-2 text-xs text-slate-600">Use {order.code} as the payment reference when depositing. Enter the separate transaction ID from the provider receipt here.</p>}
+              <button onClick={collect} disabled={!canCollect || !channel || phase === 'collecting'} className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 font-extrabold text-white hover:bg-emerald-500 disabled:opacity-40">{phase === 'collecting' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{phase === 'collecting' ? 'Recording safely.' : 'Confirm payment'}</button>
               <p className="mt-2 text-[10px] leading-relaxed text-slate-400">Database locking and the request key prevent duplicate collections. Overpayment is blocked. Partial payment is accepted only when enabled.</p>
               {error && <div className="mt-3"><ErrorBox message={error} /></div>}
             </aside>
@@ -373,7 +442,20 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
         {phase === 'done' && receipt && (
           <div className="mx-auto max-w-xl overflow-hidden rounded-3xl border border-emerald-200 bg-white shadow-lg">
             <div className="bg-emerald-600 px-6 py-7 text-center text-white"><div className="mx-auto mb-3 grid h-16 w-16 place-items-center rounded-full bg-white/20"><CheckCircle2 className="h-9 w-9" /></div><h2 className="text-2xl font-extrabold">Payment recorded</h2><p className="mt-1 text-sm text-emerald-50">Receipt {receipt.receiptId.slice(0, 8).toUpperCase()}</p></div>
-            <div className="space-y-4 p-5"><div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-4"><Field label="Payer" value={receipt.payerName} /><Field label="Unit" value={receipt.unitNumber} /><Field label="Amount" value={money(receipt.amount, receipt.currency)} /><Field label="Channel" value={channelLabel(receipt.channel)} /><Field label="Partner" value={receipt.partnerName} /><Field label="Commission" value={money(receipt.commissionAmount, receipt.currency)} /><Field label="Reference" value={receipt.reference || '—'} /><Field label="Received" value={new Date(receipt.receivedAt).toLocaleString()} /></div><div className="grid grid-cols-2 gap-2"><AmountCard label="Total paid" value={money(receipt.totalPaid, receipt.currency)} /><AmountCard label="Balance remaining" value={money(receipt.remainingAmount, receipt.currency)} strong={receipt.remainingAmount > 0} /></div><button onClick={reset} className="h-12 w-full rounded-xl bg-slate-900 font-extrabold text-white hover:bg-slate-800">Collect another payment</button></div>
+            <div className="space-y-4 p-5">
+              {receipt.orderStatus === 'PARTIALLY_PAID' && order && !order.legacyToken && (
+                <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Ask the property team for a new payment code for the remaining balance.</p>
+              )}
+              <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-4">
+                <Field label="Payer" value={receipt.payerName} />
+                <Field label="Unit" value={receipt.unitNumber} />
+                <Field label="Channel" value={channelLabel(receipt.channel)} />
+                <Field label="Partner" value={receipt.partnerName} />
+                <Field label="Reference" value={receipt.reference || '-'} />
+                <Field label="Received" value={new Date(receipt.receivedAt).toLocaleString()} />
+              </div>
+              <button onClick={reset} className="h-12 w-full rounded-xl bg-slate-900 font-extrabold text-white hover:bg-slate-800">Collect another payment</button>
+            </div>
           </div>
         )}
       </main>
@@ -384,16 +466,17 @@ export default function RentPay({ code: initialCode = '' }: { code?: string }) {
 }
 
 function Scanner({ onClose, onResult }: { onClose: () => void; onResult: (value: string) => void }) {
-  const { videoRef, result, scanning, error, start, stop } = useQRScanner();
+  const { videoRef, result, scanning, error, start, stop } = useQRScanner({ qrFallback: true });
   useEffect(() => { void start(); return stop; }, [start, stop]);
   useEffect(() => { if (result?.rawValue) onResult(result.rawValue); }, [onResult, result]);
-  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4"><div className="w-full max-w-md rounded-3xl bg-slate-950 p-4 text-white"><div className="mb-3 flex items-center justify-between"><div><h3 className="font-extrabold">Scan payment QR</h3><p className="text-xs text-slate-400">Point the camera at the tenant’s property payment token.</p></div><button onClick={() => { stop(); onClose(); }} className="grid h-9 w-9 place-items-center rounded-xl bg-slate-800"><X className="h-4 w-4" /></button></div><div className="relative overflow-hidden rounded-2xl bg-black"><video ref={videoRef} playsInline muted className="aspect-square w-full object-cover" /><div className="pointer-events-none absolute inset-[14%] rounded-2xl border-2 border-emerald-400" />{scanning && <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs">Scanning…</div>}</div>{error && <div className="mt-3 text-xs text-rose-300">{error}</div>}</div></div>;
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4"><div className="w-full max-w-md rounded-3xl bg-slate-950 p-4 text-white"><div className="mb-3 flex items-center justify-between"><div><h3 className="font-extrabold">Scan payment QR</h3><p className="text-xs text-slate-400">Point the camera at the tenant's property payment token.</p></div><button onClick={() => { stop(); onClose(); }} className="grid h-9 w-9 place-items-center rounded-xl bg-slate-800"><X className="h-4 w-4" /></button></div><div className="relative overflow-hidden rounded-2xl bg-black"><video ref={videoRef} playsInline muted className="aspect-square w-full object-cover" /><div className="pointer-events-none absolute inset-[14%] rounded-2xl border-2 border-emerald-400" />{scanning && <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs">Scanning.</div>}</div>{error && <div className="mt-3 text-xs text-rose-300">{error}</div>}</div></div>;
 }
 
 function extractCode(raw: string): string {
   const value = raw.trim();
-  const tokenMatch = value.match(/(?:pay|collection)\/([A-Za-z0-9]{8,64})(?:[/?#]|$)/i);
-  return (tokenMatch?.[1] || value).trim().toUpperCase();
+  const tokenMatch = value.match(/(?:pay\.kobeapptz\.com|\/pay|\/collection)\/([A-Za-z0-9]{8,64})(?:[/?#]|$)/i);
+  const token = tokenMatch?.[1] || value;
+  return token.length > 16 ? token.toLowerCase() : token.toUpperCase();
 }
 function legacyStatus(status: LegacyTokenStatus): OrderStatus { return status === 'USED' ? 'PAID' : status; }
 function Field({ label, value }: { label: string; value: string }) { return <div><div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</div><div className="break-words text-sm font-bold text-slate-800">{value}</div></div>; }

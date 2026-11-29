@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -30,6 +31,13 @@ export class CreateCollectionPartnerDto {
 export class PartnerLoginDto {
   @IsString() @MaxLength(30) partnerCode!: string;
   @IsString() @MaxLength(12) pin!: string;
+}
+
+export class RegisterCollectionPartnerDto {
+  @IsString() @Matches(/\S/) @MaxLength(120) name!: string;
+  @IsEnum(PARTNER_TYPES) type!: CollectionPartnerType;
+  @IsString() @Matches(/^\d{8,12}$/) pin!: string;
+  @IsOptional() @IsString() @MaxLength(120) branch?: string;
 }
 
 export class CreatePropertyPaymentOrderDto {
