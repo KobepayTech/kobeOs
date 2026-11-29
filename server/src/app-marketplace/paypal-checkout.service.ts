@@ -12,6 +12,9 @@ interface PayPalOrder {
   id: string;
   status: string;
   links?: PayPalLink[];
+  purchase_units?: Array<{
+    payments?: { captures?: Array<{ status: string; amount?: { currency_code: string; value: string } }> };
+  }>;
 }
 
 @Injectable()
@@ -51,6 +54,7 @@ export class PayPalCheckoutService {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: 'grant_type=client_credentials',
+      signal: AbortSignal.timeout(10_000),
     });
     const body = await response.json() as { access_token?: string; expires_in?: number; error_description?: string };
     if (!response.ok || !body.access_token) {
@@ -67,6 +71,7 @@ export class PayPalCheckoutService {
     const accessToken = await this.token();
     const response = await fetch(`${this.apiBase}${path}`, {
       ...init,
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
@@ -92,10 +97,10 @@ export class PayPalCheckoutService {
     amountUsd: number;
     entitlementId: string;
   }): Promise<{ orderId: string; approvalUrl: string }> {
-    const publicUrl = this.config.get<string>('APP_PUBLIC_URL', 'http://localhost:5173');
+    const publicUrl = this.config.get<string>('APP_FRONTEND_URL', 'http://localhost:5173').replace(/\/$/, '');
     const order = await this.request<PayPalOrder>('/v2/checkout/orders', {
       method: 'POST',
-      headers: { 'PayPal-Request-Id': `app-${params.entitlementId}-${randomUUID()}` },
+      headers: { 'PayPal-Request-Id': randomUUID() },
       body: JSON.stringify({
         intent: 'CAPTURE',
         purchase_units: [{
@@ -112,8 +117,8 @@ export class PayPalCheckoutService {
             experience_context: {
               brand_name: 'KobeOS',
               user_action: 'PAY_NOW',
-              return_url: `${publicUrl}/store?paypal=approved&appId=${encodeURIComponent(params.appId)}`,
-              cancel_url: `${publicUrl}/store?paypal=cancelled&appId=${encodeURIComponent(params.appId)}`,
+              return_url: `${publicUrl}/?paypal=approved&appId=${encodeURIComponent(params.appId)}`,
+              cancel_url: `${publicUrl}/?paypal=cancelled&appId=${encodeURIComponent(params.appId)}`,
             },
           },
         },
@@ -128,8 +133,11 @@ export class PayPalCheckoutService {
     return { orderId: order.id, approvalUrl };
   }
 
-  captureOrder(orderId: string): Promise<PayPalOrder> {
-    return this.request<PayPalOrder>(`/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+  async captureOrder(orderId: string): Promise<PayPalOrder> {
+    const path = `/v2/checkout/orders/${encodeURIComponent(orderId)}`;
+    const order = await this.request<PayPalOrder>(path);
+    if (order.status !== 'APPROVED') return order;
+    return this.request<PayPalOrder>(`${path}/capture`, {
       method: 'POST',
       headers: { 'PayPal-Request-Id': `capture-${orderId}` },
       body: '{}',
