@@ -11,6 +11,6 @@ import { LalaService } from './lala.service';
 
 @Module({
   imports: [NotificationsModule, TypeOrmModule.forFeature([LalaPhoneChallenge, ...LALA_ENTITIES, HotelTenant, HotelRoom, HotelBooking, HotelGuest]), PlatformModule],
-  controllers: [LalaController, LalaPublicController], providers: [LalaService, LalaIdentityService], exports: [LalaService],
+  controllers: [LalaController, LalaPublicController], providers: [LalaService, LalaIdentityService], exports: [LalaService, LalaIdentityService],
 })
 export class LalaModule {}

@@ -15,30 +15,32 @@ export class LalaIdentityService {
     if (!/^\+\d{10,15}$/.test(phone)) throw new BadRequestException('Enter a valid phone number.');
     return phone;
   }
-  async request(raw: string) {
+  async request(raw: string, purpose: 'lala' | 'cashier' = 'lala') {
     const phone = this.phone(raw);
+    const key = purpose === 'cashier' ? `cashier:${phone}` : phone;
     const code = String(randomInt(100000, 1000000));
     const codeHash = digest(phone, code);
     await this.ds.transaction(async (tx) => {
-      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lala-otp:${phone}`]);
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lala-otp:${key}`]);
       const repo = tx.getRepository(LalaPhoneChallenge);
-      const previous = await repo.findOneBy({ phone });
+      const previous = await repo.findOneBy({ phone: key });
       if (previous && Date.now() - previous.sentAt.getTime() < 60000) throw new BadRequestException('Wait one minute before requesting another code.');
-      await repo.save({ phone, codeHash, attempts: 0, proofHash: null, sentAt: new Date(), expiresAt: new Date(Date.now() + 300000) });
+      await repo.save({ phone: key, codeHash, attempts: 0, proofHash: null, sentAt: new Date(), expiresAt: new Date(Date.now() + 300000) });
     });
-    const result = await this.sms.sendSms(phone, `Your Lala verification code is ${code}. Expires in 5 minutes. Do not share it.`).catch(() => ({ ok: false }));
+    const result = await this.sms.sendSms(phone, `Your ${purpose === 'cashier' ? 'KobeOS cashier' : 'Lala'} verification code is ${code}. Expires in 5 minutes. Do not share it.`).catch(() => ({ ok: false }));
     if (!result.ok) {
-      await this.ds.getRepository(LalaPhoneChallenge).update({ phone, codeHash }, { codeHash: '', expiresAt: new Date(0) });
+      await this.ds.getRepository(LalaPhoneChallenge).update({ phone: key, codeHash }, { codeHash: '', expiresAt: new Date(0) });
       throw new ServiceUnavailableException('Verification SMS could not be sent. Please try again later.');
     }
     return { sent: true };
   }
-  async verify(raw: string, code: string) {
+  async verify(raw: string, code: string, purpose: 'lala' | 'cashier' = 'lala') {
     const phone = this.phone(raw);
+    const key = purpose === 'cashier' ? `cashier:${phone}` : phone;
     const proof = randomBytes(32).toString('base64url');
     const valid = await this.ds.transaction(async (tx) => {
       const repo = tx.getRepository(LalaPhoneChallenge);
-      const row = await repo.findOne({ where: { phone }, lock: { mode: 'pessimistic_write' } });
+      const row = await repo.findOne({ where: { phone: key }, lock: { mode: 'pessimistic_write' } });
       if (!row || row.proofHash || row.expiresAt <= new Date() || row.attempts >= 5) return false;
       row.attempts++;
       const matched = digest(phone, String(code).trim()) === row.codeHash;

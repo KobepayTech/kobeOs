@@ -19,6 +19,10 @@ export type CollectionChannel = 'CASH' | 'BANK' | 'MOBILE_MONEY' | 'CARD';
 @Entity('property_collection_partners')
 @Index(['ownerId', 'partnerCode'], { unique: true })
 export class PropertyCollectionPartner extends OwnedEntity {
+  @Index({ unique: true })
+  @Column({ type: 'varchar', nullable: true })
+  signinIdentity?: string | null;
+
   @Column({ length: 120 })
   name!: string;
 
