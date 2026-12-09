@@ -12,7 +12,7 @@ import { hydrateTokens } from './lib/api';
  * Apps are reachable two ways:
  *
  *   Path form (works on the apex)        Subdomain form (wildcard DNS)
- *   ────────────────────────────────     ──────────────────────────────
+ *   ��������������������������������     ������������������������������
  *   /tuma                                tuma.kobeapptz.com
  *   /mzigo                               mzigo.kobeapptz.com  (alias: cargo.)
  *   /mzigo/track/{waybill}               mzigo.kobeapptz.com/track/{waybill}
@@ -26,7 +26,7 @@ import { hydrateTokens } from './lib/api';
  *   /sports/overlay         standalone OBS browser source
  *   /print/qr-card          printable room/table QR card
  *   /print/cargo-receipt    printable cargo receipt
- *   /p/{slug}/(room|table)  guest portal (also reached as {slug}.{base}/…)
+ *   /p/{slug}/(room|table)  guest portal (also reached as {slug}.{base}/.)
  *   /m/{slug}               mobile webapp shell
  *   /display/orders         kitchen display system
  *
@@ -53,7 +53,7 @@ const oauthProvider = oauthMatch?.[1] as 'google' | 'tiktok' | 'meta' | undefine
 const tenantSub = detectTenantSubdomain();
 const appSub = detectAppSubdomain();
 
-// Subdomain-mapped routes — these short-circuit the path checks below
+// Subdomain-mapped routes - these short-circuit the path checks below
 // so e.g. https://tuma.kobeapptz.com/anything renders Tuma.
 const subTuma  = appSub === 'tuma';
 const subMzigo = appSub === 'mzigo';
@@ -67,7 +67,7 @@ const subEstate   = appSub === 'estate';
 const subPay      = appSub === 'pay';
 const subContract = appSub === 'contract';
 
-// Path helper — match a URL segment exactly (either the whole path is
+// Path helper - match a URL segment exactly (either the whole path is
 // the segment, or the segment is followed by `/`). Prevents /me from
 // eating /menu, /medical, /membership etc.
 const seg = (p: string) => pathname === p || pathname.startsWith(p + '/');
@@ -83,15 +83,15 @@ const isMobileWebapp    = pathname.startsWith('/m/');
 const isKdsDisplay      = pathname.startsWith('/display/orders');
 // Mzigo subdomain hosts both the public Mzigo console AND the waybill
 // tracker at /track/{waybill}. Compute isMzigoTrack FIRST so its
-// dispatch order in the if/else chain wins on mzigo.kobeapptz.com/track/…
+// dispatch order in the if/else chain wins on mzigo.kobeapptz.com/track/.
 const isMzigoTrack = (subMzigo && /^\/track\//i.test(pathname)) ||
                      pathname.startsWith('/mzigo/track/');
-// Cargo tracking — only on the track subdomain or the /track/ apex
+// Cargo tracking - only on the track subdomain or the /track/ apex
 // path. Explicitly NOT when we're already on the mzigo subdomain,
-// so mzigo.kobeapptz.com/track/… falls through to MzigoTrack.
+// so mzigo.kobeapptz.com/track/. falls through to MzigoTrack.
 const isPublicTracking  = !isMzigoTrack && (subTrack || pathname.startsWith('/track/'));
-// Use `seg(…)` (whole-segment match) so /me doesn't eat /menu / /medical
-// / /membership etc., and same for /tuma → /tumar, /posys → /posyss.
+// Use `seg(.)` (whole-segment match) so /me doesn't eat /menu / /medical
+// / /membership etc., and same for /tuma  /tumar, /posys  /posyss.
 const isCustomerPortal  = subMe    || seg('/me');
 const isTuma            = subTuma  || seg('/tuma');
 const isMzigo = !isMzigoTrack && (subMzigo || seg('/mzigo'));
@@ -122,12 +122,12 @@ const bookPathMatch = pathname.match(/^\/book\/([a-z0-9][a-z0-9-]{0,61}[a-z0-9]|
 const bookingSlug = tenantSub ?? (bookPathMatch?.[1]?.toLowerCase() ?? null);
 const isHotelBooking = seg('/book') && !!bookingSlug;
 
-// Public payout-receipt view — the China Cashier receipt QR lands here.
+// Public payout-receipt view - the China Cashier receipt QR lands here.
 // /r/{token} shows the receipt details + Pending/Paid status, no auth.
 const receiptMatch = pathname.match(/^\/r\/([a-f0-9]{8,})\/?$/i);
 const receiptToken = receiptMatch?.[1] ?? null;
 
-// Public Cargo TZ parcel tracker — the parcel QR opens /ctz/{tracking}.
+// Public Cargo TZ parcel tracker - the parcel QR opens /ctz/{tracking}.
 // Also reachable as bare /ctz to type a number.
 const ctzMatch = pathname.match(/^\/ctz(?:\/([A-Za-z0-9-]+))?\/?$/);
 const isCtzTrack = !!ctzMatch;
@@ -138,9 +138,9 @@ const ctzTracking = ctzMatch?.[1] ?? '';
 const bareCode = (pathname.match(/^\/([A-Za-z0-9]{8})\/?$/)?.[1] ?? '').toUpperCase();
 
 // Public rent-collection panel for banks/agents: /pay, /pay/{CODE}, or pay.*
-const payMatch = pathname.match(/^\/pay(?:\/([A-Za-z0-9]{1,8}))?\/?$/i);
+const payMatch = pathname.match(/^\/pay(?:\/([A-Za-z0-9]{8,16}))?\/?$/i);
 const isRentPay = !!payMatch || subPay;
-const rentPayCode = (payMatch?.[1]?.toUpperCase()) || (subPay ? bareCode : '');
+const rentPayCode = (payMatch?.[1] || (subPay ? pathname.match(/^\/([A-Za-z0-9]{8,16})\/?$/)?.[1] : '') || '').toUpperCase();
 
 // Public tenant portal (scanned estate QR): /estate, /estate/{CODE}, or estate.*
 const estateMatch = pathname.match(/^\/estate(?:\/([A-Za-z0-9]{1,8}))?\/?$/i);
@@ -201,7 +201,9 @@ const mount = (node: ReactNode) => {
   });
 };
 
-if (metaSetupToken) {
+if (pathname === '/kobetech-admin' || pathname === '/kobetech-admin/') {
+  import('./apps/kobetech-admin').then(({ default: KobetechAdmin }) => mount(<KobetechAdmin />));
+} else if (metaSetupToken) {
   import('./components/MetaSetupPage').then(({ default: MetaSetupPage }) => mount(<MetaSetupPage token={metaSetupToken} />));
 } else if (oauthProvider) {
   import('./components/OAuthCallback').then(({ default: OAuthCallback }) => mount(<OAuthCallback provider={oauthProvider} />));
@@ -267,7 +269,7 @@ if (metaSetupToken) {
     </>));
   }
 } else if (isCoach) {
-  // Kobe Coach — installable coach/team-admin PWA (standalone at /coach).
+  // Kobe Coach - installable coach/team-admin PWA (standalone at /coach).
   Promise.all([
     import('./apps/kobe-coach/index'),
     import('./components/KobeWebAppAssistant'),
@@ -277,7 +279,7 @@ if (metaSetupToken) {
       <KobeWebAppAssistant appId="kobe-coach" contextLabel="Kobe Coach" />
     </>));
 } else if (isTransit) {
-  // KobeOS Transit — installable operations/compliance PWA.
+  // KobeOS Transit - installable operations/compliance PWA.
   Promise.all([
     import('./apps/kobe-transit/index'),
     import('./components/KobeWebAppAssistant'),

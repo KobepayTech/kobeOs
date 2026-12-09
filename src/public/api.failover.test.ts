@@ -64,6 +64,21 @@ describe('public API dual-origin failover', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps collections on the required cloud even during an outage', async () => {
+    const cloud = 'https://collections.example/api';
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response('unavailable', { status: 503 }));
+    const { publicApi, publicApiBase } = await import('./api');
+
+    await expect(publicApi('/property/collection/orders/CODE', {}, cloud)).rejects.toThrow('API 503');
+    await expect(publicApi('/property/collection/login', { method: 'POST' }, cloud)).rejects.toThrow('API 503');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${cloud}/property/collection/orders/CODE`,
+      `${cloud}/property/collection/login`,
+    ]);
+    expect(publicApiBase()).toBe(PRIMARY);
+  });
+
   it('health-selects one origin for a write and sends the transaction once', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

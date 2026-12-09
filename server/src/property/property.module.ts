@@ -33,6 +33,7 @@ import {
   PropertyPaymentRedemption,
 } from './property-payment-order.entity';
 import { PropertyDocument } from './property-document.entity';
+import { PropertyScannerPairing } from './property-scanner.entity';
 import { PosysService } from './posys.service';
 import { PropertyPaymentOrderService } from './property-payment-order.service';
 import { PosysController, PosysTokensController } from './posys.controller';
@@ -83,6 +84,7 @@ import { PropertyExtraController } from './property-extra.controller';
       PropertyPaymentRedemption,
       PropertyDocument,
       PropertyListing,
+      PropertyScannerPairing,
     ]),
   ],
   providers: [PropertyIntelligenceService,

@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { bootTestApp, resetDb } from './setup';
 import { verifiedLalaPhone } from './lala-identity-helper';
 import { ContinuityService } from '../src/cloud-continuity/continuity.service';
+import { HttpSyncTransport } from '../src/cloud-continuity/continuity-sync.worker';
 import {
   ContinuitySyncService,
   type CatalogueSnapshot,
@@ -22,10 +23,9 @@ process.env.CONTINUITY_SYNC_TOKEN = SYNC_TOKEN;
  *
  * Two app instances on two PostgreSQL databases, because a single-database
  * test cannot show that a booking taken while the origin is unreachable
- * actually survives being handed over. The transport is in-process rather
- * than over HTTP — what is being proven is the replication and reconciliation
- * semantics, not the wire format, and the HTTP surface is covered separately
- * by the token tests below.
+ * actually survives being handed over. The outage case stops the origin app
+ * and reconciles over HTTP after restart. Other cases use in-process transport
+ * to exercise individual replication and reconciliation failures.
  */
 describe('Continuity sync across two databases (e2e)', () => {
   const CLOUD_DB = 'kobeos_cloud_e2e';
@@ -117,7 +117,9 @@ describe('Continuity sync across two databases (e2e)', () => {
     await request(origin.getHttpServer()).patch(`/api/lala/hotels/${hotelId}/profile`).set(auth(me.token))
       .send({ policies: { allowCloudRequests: true, freeCancellation: true, cancellationTerms: 'Free until 24 hours before check-in' } }).expect(200);
     await originContinuity.grantRoom(me.id, { hotelId, roomId, fromDate: '2031-08-01', toDate: '2031-08-04' });
-    await originSync.runOnce(transport);
+    await cloud.listen(0, '127.0.0.1');
+    const overHttp = new HttpSyncTransport(await cloud.getUrl(), SYNC_TOKEN);
+    await originSync.runOnce(overHttp);
 
     const http = cloud.getHttpServer();
     const makePassport = async (phone: string) => {
@@ -130,7 +132,18 @@ describe('Continuity sync across two databases (e2e)', () => {
     const first = await makePassport(firstPhone);
     const second = await makePassport(secondPhone);
     process.env.LALA_CLOUD_BOOKING_ENABLED = 'true';
+    let originStopped = false;
+    const restartOrigin = async () => {
+      origin = await bootTestApp();
+      originDs = origin.get(DataSource);
+      originSync = origin.get(ContinuitySyncService);
+      originContinuity = origin.get(ContinuityService);
+      originStopped = false;
+    };
     try {
+      await origin.close();
+      originStopped = true;
+      expect(originDs.isInitialized).toBe(false);
       const stay = { hotelId, roomId, guests: 2, checkIn: '2031-08-01', checkOut: '2031-08-04' };
       const preview = await request(http).get('/api/lala-public/search').query(stay).expect(200);
       expect(preview.body[0].profile).toMatchObject({ freeCancellation: true });
@@ -149,24 +162,30 @@ describe('Continuity sync across two databases (e2e)', () => {
       const pending = await request(http).post('/api/lala-public/bookings')
         .send({ ...stay, checkIn: '2031-08-04', checkOut: '2031-08-05', passportToken: second }).expect(201);
       expect(pending.body.booking.status).toBe('PENDING');
-      expect(await originDs.getRepository(HotelBooking).count()).toBe(0);
+      const queued = await overHttp.pullOutbox(10);
+      expect(queued).toHaveLength(2);
 
-      await originSync.runOnce(transport);
-      await originSync.runOnce(transport);
+      await restartOrigin();
+      expect(await originDs.getRepository(HotelBooking).count()).toBe(0);
+      await originSync.runOnce(overHttp);
+      await originSync.runOnce(overHttp);
       const imported = await originDs.getRepository(HotelBooking).find();
       expect(imported).toHaveLength(2);
+      expect(imported.filter(booking => booking.cloudOriginId === confirmed.id)).toHaveLength(1);
+      expect(await overHttp.pullOutbox(10)).toHaveLength(0);
       const pendingImport = imported.find(booking => booking.cloudOriginId === pending.body.booking.id)!;
       expect(pendingImport.status).toBe('PENDING');
 
       await request(origin.getHttpServer()).patch(`/api/lala/hotels/${hotelId}/cloud-requests/${pendingImport.id}`)
         .set(auth(me.token)).send({ status: 'CONFIRMED' }).expect(200);
-      await originSync.runOnce(transport);
+      await originSync.runOnce(overHttp);
       const trips = await request(http).get(`/api/lala-public/passports/${second}`).expect(200);
       expect(trips.body.activeBookings).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: pending.body.booking.id, status: 'CONFIRMED' }),
       ]));
     } finally {
       delete process.env.LALA_CLOUD_BOOKING_ENABLED;
+      if (originStopped) await restartOrigin();
     }
   });
 

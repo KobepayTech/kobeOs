@@ -651,7 +651,7 @@ function Checkout({ lines, practice, promoHint, edit, complete }: { lines: CartL
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState('');
 
-  const useMyLocation = async () => {
+  const requestMyLocation = async () => {
     setLocating(true);
     setLocationError('');
     try { setDeliveryPoint(await currentDeliveryPoint()); }
@@ -704,7 +704,7 @@ function Checkout({ lines, practice, promoHint, edit, complete }: { lines: CartL
     {fulfillment === 'DELIVERY' && <label className="jl-field"><span>Delivery address or landmark</span><input name="address" autoComplete={practice ? 'off' : 'street-address'} defaultValue={practice ? 'Sample address, Dar es Salaam' : ''} readOnly={practice} required={!deliveryPoint} /></label>}
     {fulfillment === 'DELIVERY' && !practice && <div className="jl-field">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="jl-secondary" disabled={locating || sending} onClick={() => void useMyLocation()}>
+        <button type="button" className="jl-secondary" disabled={locating || sending} onClick={() => void requestMyLocation()}>
           <MapPin size={16} /> {locating ? 'Getting location…' : 'Use my current location'}
         </button>
         {deliveryPoint && <>

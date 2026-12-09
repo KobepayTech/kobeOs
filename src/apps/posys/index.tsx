@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Building2, Hotel, LayoutGrid, Wallet, BookOpen, TrendingUp, Plus, Copy, Check, Search, ScanLine,
   CheckCircle2, XCircle, AlertTriangle, ArrowLeft, Clock, KeyRound, Share2, RefreshCw, ChevronRight,
-  Bell, Pencil, Smartphone, LogIn, LogOut, BedDouble, Users, MessageCircle, Layers
+  Bell, Pencil, LogIn, LogOut, BedDouble, Users, MessageCircle, Layers
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useOSStore } from "@/os/store";
 
 // Backend sync: the whole posys db is mirrored to /app-state/posys so it
 // survives cache clears and follows the owner across devices. localStorage
@@ -39,52 +40,6 @@ const store = {
 };
 const DB_KEY = "posys:db:v3";
 
-/* ================= QR encoder (local, offline) ================= */
-function qrMatrix(text){
-  const EXP=new Array(256),LOG=new Array(256); let x=1;
-  for(let i=0;i<255;i++){EXP[i]=x;LOG[x]=i;x<<=1;if(x&0x100)x^=0x11d;} EXP[255]=EXP[0];
-  const gmul=(a,b)=>(a===0||b===0?0:EXP[(LOG[a]+LOG[b])%255]);
-  const bytes=[]; for(const ch of text){const cp=ch.codePointAt(0); if(cp<0x80)bytes.push(cp); else if(cp<0x800)bytes.push(0xc0|(cp>>6),0x80|(cp&0x3f)); else bytes.push(0xe0|(cp>>12),0x80|((cp>>6)&0x3f),0x80|(cp&0x3f));}
-  const n=bytes.length;
-  const VERS=[{v:1,size:21,dataCW:16,ec:10,blocks:1,align:null},{v:2,size:25,dataCW:28,ec:16,blocks:1,align:18},{v:3,size:29,dataCW:44,ec:26,blocks:1,align:22},{v:4,size:33,dataCW:64,ec:18,blocks:2,align:26}];
-  const V=VERS.find(c=>n+2<=c.dataCW)||VERS[VERS.length-1];
-  const size=V.size,totalDataCW=V.dataCW,ecLen=V.ec,nb=V.blocks;
-  const bits=[]; const pushBits=(val,len)=>{for(let i=len-1;i>=0;i--)bits.push((val>>i)&1);};
-  pushBits(0b0100,4); pushBits(n,8); for(const b of bytes)pushBits(b,8);
-  const cap=totalDataCW*8; for(let i=0;i<Math.min(4,cap-bits.length);i++)bits.push(0);
-  while(bits.length%8!==0)bits.push(0); const PAD=[0xEC,0x11]; let pi=0; while(bits.length<cap){pushBits(PAD[pi%2],8);pi++;}
-  const dataCW=[]; for(let i=0;i<bits.length;i+=8){let b=0;for(let j=0;j<8;j++)b=(b<<1)|bits[i+j];dataCW.push(b);}
-  let gen=[1]; for(let i=0;i<ecLen;i++){const g2=new Array(gen.length+1).fill(0);for(let j=0;j<gen.length;j++){g2[j]^=gen[j];g2[j+1]^=gmul(gen[j],EXP[i]);}gen=g2;}
-  const rsEncode=(msg)=>{const res=msg.concat(new Array(ecLen).fill(0));for(let i=0;i<msg.length;i++){const c=res[i];if(c!==0)for(let j=0;j<gen.length;j++)res[i+j]^=gmul(gen[j],c);}return res.slice(msg.length);};
-  const perBlock=totalDataCW/nb,blocks=[],eccBlocks=[];
-  for(let b=0;b<nb;b++){const blk=dataCW.slice(b*perBlock,(b+1)*perBlock);blocks.push(blk);eccBlocks.push(rsEncode(blk));}
-  const finalCW=[]; for(let i=0;i<perBlock;i++)for(let b=0;b<nb;b++)finalCW.push(blocks[b][i]); for(let i=0;i<ecLen;i++)for(let b=0;b<nb;b++)finalCW.push(eccBlocks[b][i]);
-  const mat=Array.from({length:size},()=>new Array(size).fill(0)); const res=Array.from({length:size},()=>new Array(size).fill(false));
-  const setF=(r,c,val)=>{if(r<0||r>=size||c<0||c>=size)return;mat[r][c]=val?1:0;res[r][c]=true;};
-  const finder=(r0,c0)=>{for(let r=-1;r<=7;r++)for(let c=-1;c<=7;c++){const inb=(r>=0&&r<=6&&(c===0||c===6))||(c>=0&&c<=6&&(r===0||r===6))||(r>=2&&r<=4&&c>=2&&c<=4);setF(r0+r,c0+c,inb);}};
-  finder(0,0);finder(0,size-7);finder(size-7,0);
-  for(let i=8;i<size-8;i++){if(!res[6][i])setF(6,i,i%2===0);if(!res[i][6])setF(i,6,i%2===0);}
-  setF(size-8,8,true);
-  if(V.align!=null){const a=V.align;for(let r=-2;r<=2;r++)for(let c=-2;c<=2;c++)setF(a+r,a+c,Math.max(Math.abs(r),Math.abs(c))!==1);}
-  for(let r=0;r<=8;r++)res[r][8]=true; for(let c=0;c<=8;c++)res[8][c]=true; for(let r=size-7;r<size;r++)res[r][8]=true; for(let c=size-8;c<size;c++)res[8][c]=true;
-  const totalBits=finalCW.length*8; let bitIndex=0;
-  for(let col=size-1;col>=1;col-=2){if(col===6)col=5;const up=((col+1)&2)===0;for(let vert=0;vert<size;vert++){const row=up?size-1-vert:vert;for(let k=0;k<2;k++){const cc=col-k;if(!res[row][cc]){let bit=0;if(bitIndex<totalBits)bit=(finalCW[bitIndex>>3]>>(7-(bitIndex&7)))&1;bitIndex++;mat[row][cc]=bit;}}}}
-  const maskBit=(m,r,c)=>{switch(m){case 0:return(r+c)%2===0;case 1:return r%2===0;case 2:return c%3===0;case 3:return(r+c)%3===0;case 4:return(Math.floor(r/2)+Math.floor(c/3))%2===0;case 5:return((r*c)%2)+((r*c)%3)===0;case 6:return(((r*c)%2)+((r*c)%3))%2===0;default:return(((r+c)%2)+((r*c)%3))%2===0;}};
-  const bitLen=(v)=>{let l=0;while(v){l++;v>>=1;}return l;};
-  const placeFormat=(T,m)=>{const data=(0b00<<3)|m;let d=data<<10;const G=0x537;while(bitLen(d)>=bitLen(G))d^=G<<(bitLen(d)-bitLen(G));const fmt=(((data<<10)|d)^0x5412)&0x7fff;for(let i=0;i<15;i++){const bit=(fmt>>i)&1;if(i<6)T[i][8]=bit;else if(i<8)T[i+1][8]=bit;else T[size-15+i][8]=bit;}for(let i=0;i<15;i++){const bit=(fmt>>i)&1;if(i<8)T[8][size-1-i]=bit;else if(i===8)T[8][7]=bit;else T[8][14-i]=bit;}T[size-8][8]=1;};
-  const penalty=(M)=>{let p=0;for(let r=0;r<size;r++){let run=1;for(let c=1;c<size;c++){if(M[r][c]===M[r][c-1])run++;else{if(run>=5)p+=3+(run-5);run=1;}}if(run>=5)p+=3+(run-5);}for(let c=0;c<size;c++){let run=1;for(let r=1;r<size;r++){if(M[r][c]===M[r-1][c])run++;else{if(run>=5)p+=3+(run-5);run=1;}}if(run>=5)p+=3+(run-5);}for(let r=0;r<size-1;r++)for(let c=0;c<size-1;c++){const v=M[r][c];if(v===M[r][c+1]&&v===M[r+1][c]&&v===M[r+1][c+1])p+=3;}const pat=[1,0,1,1,1,0,1,0,0,0,0],patR=[0,0,0,0,1,0,1,1,1,0,1];const m11=(arr,r,c,h)=>{for(let k=0;k<11;k++){const v=h?M[r][c+k]:M[r+k][c];if(v!==arr[k])return false;}return true;};for(let r=0;r<size;r++)for(let c=0;c<=size-11;c++)if(m11(pat,r,c,true)||m11(patR,r,c,true))p+=40;for(let c=0;c<size;c++)for(let r=0;r<=size-11;r++)if(m11(pat,r,c,false)||m11(patR,r,c,false))p+=40;let dark=0;for(let r=0;r<size;r++)for(let c=0;c<size;c++)if(M[r][c])dark++;p+=Math.floor(Math.abs((dark*100)/(size*size)-50)/5)*10;return p;};
-  let best=null,bestP=Infinity;
-  for(let m=0;m<8;m++){const T=mat.map(row=>row.slice());for(let r=0;r<size;r++)for(let c=0;c<size;c++)if(!res[r][c]&&maskBit(m,r,c))T[r][c]^=1;placeFormat(T,m);const pen=penalty(T);if(pen<bestP){bestP=pen;best=T;}}
-  return best;
-}
-function QRCode({value,size=150}){
-  const matrix=useMemo(()=>{try{return qrMatrix(value);}catch{return null;}},[value]);
-  if(!matrix)return null;
-  const n=matrix.length,m=4,dim=n+2*m,rects=[];
-  for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(matrix[r][c])rects.push(<rect key={r+"-"+c} x={c+m} y={r+m} width={1.02} height={1.02}/>);
-  return(<svg width={size} height={size} viewBox={`0 0 ${dim} ${dim}`} shapeRendering="crispEdges" style={{display:"block"}}><rect x={0} y={0} width={dim} height={dim} fill="#FFFFFF"/><g fill="#16213E">{rects}</g></svg>);
-}
-
 /* ================= Helpers ================= */
 const fmtAmt=(n)=>new Intl.NumberFormat("en-US").format(Math.round(Number(n)||0));
 const pad2=(n)=>String(n).padStart(2,"0");
@@ -94,9 +49,8 @@ const monthKeyOf=(d)=>`${d.getFullYear()}-${pad2(d.getMonth()+1)}`;
 // snapshot captured at first import. Exposed as a getter so all
 // call sites reflect the same wall-clock month.
 const curMonth=()=>monthKeyOf(new Date());
-const GRACE_DAY=7, TOKEN_TTL_MIN=30;
+const GRACE_DAY=7;
 const rid=(p)=>p+Math.random().toString(36).slice(2,8);
-const genToken=()=>String(Math.floor(100000+Math.random()*900000));
 const MONTHS={sw:["Jan","Feb","Mac","Apr","Mei","Jun","Jul","Ago","Sep","Okt","Nov","Des"],en:["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]};
 const monthName=(key,lang)=>{const[y,m]=key.split("-").map(Number);return`${MONTHS[lang][m-1]} ${y}`;};
 const fmtDateTime=(iso,lang)=>{const d=new Date(iso);return`${pad2(d.getDate())} ${MONTHS[lang][d.getMonth()]}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;};
@@ -443,7 +397,7 @@ export default function App(){
   })();},[]);
   const save=async(next)=>{setDb(next);try{await store.set(DB_KEY,JSON.stringify(next));}catch { /* local cache unavailable */ } syncUp(next);};
 
-  if(!db) return <div className="posys" data-surface="light"><style>{CSS}</style><div className="wrap"><div className="page"><div className="sub">…</div></div></div></div>;
+  if(!db) return <div className="posys" data-surface="light"><style>{CSS}</style><div className="wrap"><div className="page"><div className="sub">.</div></div></div></div>;
 
   return(
     <div className="posys" data-surface="light">
@@ -497,6 +451,7 @@ function PropertyChips({db,pid,setPid,t,onNew}){
 
 /* ================= Units / Property ================= */
 function UnitsView({db,lang,t,save,pid,setPid}){
+  const launchApp = useOSStore(state => state.launchApp);
   const [view,setView]=useState("board");
   const [selId,setSelId]=useState(null);
   const [floorId,setFloorId]=useState(null);
@@ -513,7 +468,6 @@ function UnitsView({db,lang,t,save,pid,setPid}){
   if(view==="addroom") return <AddRoom t={t} lang={lang} floors={prop.floors||[]} currentFloorId={floorId} preset={addPreset} onBack={()=>setView("board")} onSingle={async(u)=>{await save(addUnit(db,prop.id,u));setView("board");}} onBulk={async(params)=>{await save(addUnitsBulk(db,prop.id,params));setView("board");}}/>;
   if(view==="remindall") return <RemindAll prop={prop} db={db} lang={lang} t={t} save={save} onBack={()=>setView("board")}/>;
   if(unit&&view==="pay") return <PayForm unit={unit} lang={lang} t={t} db={db} save={save} onDone={()=>setView("detail")}/>;
-  if(unit&&view==="token") return <IssueToken unit={unit} lang={lang} t={t} db={db} save={save} onBack={()=>setView("detail")}/>;
   if(unit&&view==="rent") return <EditRent unit={unit} t={t} db={db} save={save} onBack={()=>setView("detail")}/>;
   if(unit&&view==="remind") return <RemindOne unit={unit} prop={prop} db={db} lang={lang} t={t} save={save} onBack={()=>setView("detail")}/>;
 
@@ -536,7 +490,7 @@ function UnitsView({db,lang,t,save,pid,setPid}){
             </div>)}
         </div>
         {!unit.vacant&&(<>
-          <div className="cyclewrap"><div className="cyclelab">{t("cycle")} · {Object.keys(unit.paid).length} {t("monthsPaid")}</div>
+          <div className="cyclewrap"><div className="cyclelab">{t("cycle")} � {Object.keys(unit.paid).length} {t("monthsPaid")}</div>
             <div className="cycle">{months.map((s,i)=>(<div className="cyc" key={i}><div className={"cd cd-"+s}/><div className="cm">{MONTHS[lang][i][0]}</div></div>))}</div></div>
           <div className="actcol">
             {unpaid&&<div className="actrow">
@@ -544,7 +498,7 @@ function UnitsView({db,lang,t,save,pid,setPid}){
               <button className="btn amber" onClick={()=>setView("remind")}><Bell strokeWidth={2.2}/>{t("sendReminder")}</button>
             </div>}
             <div className="actrow">
-              <button className="btn primary" onClick={()=>setView("token")}><KeyRound strokeWidth={2.2}/>{t("issueToken")}</button>
+              <button className="btn primary" onClick={() => launchApp("property-payments")}><KeyRound strokeWidth={2.2}/>{t("issueToken")}</button>
               <button className="btn ghost" onClick={()=>setView("rent")}><Pencil strokeWidth={2.1}/>{t("editRent")}</button>
             </div>
           </div>
@@ -586,19 +540,19 @@ function UnitsView({db,lang,t,save,pid,setPid}){
         <button className={bview==="plan"?"on":""} onClick={()=>setBview("plan")}>{t("viewPlan")}</button>
       </div>
       <button className="addbtn" onClick={()=>{setAddPreset(null);setView("addroom");}}><Plus strokeWidth={2.3}/>{t("addRoom")}</button>
-      <div className="gridhead"><LayoutGrid strokeWidth={2.2}/>{floorUnits.length} {t("roomsOnFloor")} · {t("floor")} {floor?.name} · {prop.location}</div>
+      <div className="gridhead"><LayoutGrid strokeWidth={2.2}/>{floorUnits.length} {t("roomsOnFloor")} � {t("floor")} {floor?.name} � {prop.location}</div>
       {bview==="plan"&&floor?(
         <BlueprintFloor floor={floor} units={floorUnits} lang={lang} t={t} statusLabel={statusLabel}
           onTapRoom={(id)=>{setSelId(id);setView("detail");}}
           onAddAt={(pos)=>{setAddPreset({floorId:fid,corridor:pos.corridor,side:pos.side});setView("addroom");}}
           onSetCorridors={async(nn)=>{await save(setFloorCorridors(db,prop.id,fid,nn));}}/>
       ):(
-        floorUnits.length===0?(<div className="empty">{t("addRoom")} →</div>):(
+        floorUnits.length===0?(<div className="empty">{t("addRoom")} </div>):(
           <div className="ugrid">{floorUnits.map(u=>{const s=unitStatus(u,curMonth());const rem=!u.vacant&&s!=="paid"&&remindedThisMonth(db,u.id);return(
             <button className="utile" key={u.id} onClick={()=>{setSelId(u.id);setView("detail");}}>
               <div className="ut"><span className="ulabel">{u.label}</span><ChevronRight strokeWidth={2.2} width={16} height={16} color="#B6BFCD"/></div>
               <div className="uname">{u.vacant?t("vacant"):u.tenantName}</div>
-              <div className="utype">{TYPE[lang][u.type]||u.type}{!u.vacant?` · ${fmtAmt(u.monthlyRent)}`:""}</div>
+              <div className="utype">{TYPE[lang][u.type]||u.type}{!u.vacant?` � ${fmtAmt(u.monthlyRent)}`:""}</div>
               <div><span className={"ustat s-"+s}><span className="pd"/>{statusLabel(s)}</span></div>
               {rem&&<div className="remind-badge"><Bell strokeWidth={2.4}/>{t("reminded")}</div>}
             </button>);})}</div>
@@ -650,7 +604,7 @@ function AddRoom({t,lang,floors,currentFloorId,preset,onBack,onSingle,onBulk}){
       <div className="field amt"><label>{t("monthlyRent")}</label><input value={rent} onChange={e=>setRent(e.target.value)} inputMode="numeric" placeholder="250,000"/></div>
       <div className="seg"><button className={!occupied?"on":""} onClick={()=>setOccupied(false)}>{t("vacant")}</button><button className={occupied?"on":""} onClick={()=>setOccupied(true)}>{t("tenant")}</button></div>
       {occupied&&<div className="row2"><div className="field"><label>{t("tenantName")}</label><input value={tn} onChange={e=>setTn(e.target.value)} placeholder="Salehe Sigala"/></div>
-        <div className="field"><label>{t("phone")}</label><input value={tp} onChange={e=>setTp(e.target.value)} inputMode="tel" placeholder="0712…"/></div></div>}
+        <div className="field"><label>{t("phone")}</label><input value={tp} onChange={e=>setTp(e.target.value)} inputMode="tel" placeholder="0712."/></div></div>}
       <button className="btn primary" disabled={!okS} onClick={submit}><Plus strokeWidth={2.3}/>{t("add")}</button>
     </>):(<>
       <div className="row2"><div className="field"><label>{t("prefix")}</label><input value={prefix} onChange={e=>setPrefix(e.target.value)} placeholder="A"/></div>
@@ -658,7 +612,7 @@ function AddRoom({t,lang,floors,currentFloorId,preset,onBack,onSingle,onBulk}){
         <div className="field"><label>{t("count")}</label><input value={count} onChange={e=>setCount(e.target.value.replace(/\D/g,""))} inputMode="numeric"/></div></div>
       <div className="row2"><div className="field"><label>{t("roomType")}</label><select value={type} onChange={e=>setType(e.target.value)}>{types.map(x=><option key={x} value={x}>{TYPE[lang][x]}</option>)}</select></div>
         <div className="field amt"><label>{t("monthlyRent")}</label><input value={rent} onChange={e=>setRent(e.target.value)} inputMode="numeric" placeholder="250,000"/></div></div>
-      <div className="okline" style={{color:"var(--brand)",background:"#EAF0FB",borderColor:"#CFE0F5"}}><Check strokeWidth={2.4}/>{prefix}{startN}–{prefix}{startN+countN-1} · {countN}</div>
+      <div className="okline" style={{color:"var(--brand)",background:"#EAF0FB",borderColor:"#CFE0F5"}}><Check strokeWidth={2.4}/>{prefix}{startN}-{prefix}{startN+countN-1} � {countN}</div>
       <button className="btn primary" disabled={!okB} onClick={submit}><Plus strokeWidth={2.3}/>{t("add")} ({countN})</button>
     </>)}
   </div>);
@@ -696,7 +650,7 @@ function PayForm({unit,lang,t,db,save,onDone}){
   const [amount,setAmount]=useState(String(unit.monthlyRent));
   const submit=async()=>{const a=Number(String(amount).replace(/[^\d.]/g,""));if(!(a>0))return;await save(applyPayment(db,unit.id,a,"cash",null));onDone();};
   return(<div className="page"><button className="backbtn" onClick={onDone}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
-    <div className="eyebrow">{t("recordPay")}</div><div className="h1">{unit.label} · {unit.tenantName}</div><div className="sub">{monthName(curMonth(),lang)}</div>
+    <div className="eyebrow">{t("recordPay")}</div><div className="h1">{unit.label} � {unit.tenantName}</div><div className="sub">{monthName(curMonth(),lang)}</div>
     <div className="field amt"><label>{t("amount")}</label><input value={amount} onChange={e=>setAmount(e.target.value)} inputMode="numeric"/></div>
     <button className="btn green" onClick={submit}><Check strokeWidth={2.3}/>{t("save")}</button>
   </div>);
@@ -725,7 +679,7 @@ function RemindOne({unit,prop,db,lang,t,save,onBack}){
   const wa=()=>{window.open(`https://wa.me/${waNum(unit.tenantPhone)}?text=${encodeURIComponent(msg)}`,"_blank");mark();};
   const share=async()=>{try{if(navigator.share)await navigator.share({text:msg});else copy();}catch { /* share cancelled */ }mark();};
   return(<div className="page"><button className="backbtn" onClick={onBack}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
-    <div className="eyebrow">{t("remindTitle")}</div><div className="h1">{unit.label} · {unit.tenantName}</div><div className="sub">{t("remindSub")}</div>
+    <div className="eyebrow">{t("remindTitle")}</div><div className="h1">{unit.label} � {unit.tenantName}</div><div className="sub">{t("remindSub")}</div>
     {logged&&<div className="okline"><Check strokeWidth={2.4}/>{t("reminded")}</div>}
     <div className="dcard" style={{fontSize:13.5,lineHeight:1.5,color:"var(--ink)"}}>{msg}</div>
     <div className="copyrow"><button className="btn green" onClick={wa}><MessageCircle strokeWidth={2.2}/>{t("whatsapp")}</button>
@@ -739,43 +693,12 @@ function RemindAll({prop,db,lang,t,save,onBack}){
   const markAll=async()=>{let next=db;for(const u of unpaid)next=logReminder(next,u.id);await save(next);setDoneCount(unpaid.length);};
   const wa=async(u)=>{window.open(`https://wa.me/${waNum(u.tenantPhone)}?text=${encodeURIComponent(reminderMsg(u,prop,lang))}`,"_blank");await save(logReminder(db,u.id));};
   return(<div className="page"><button className="backbtn" onClick={onBack}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
-    <div className="eyebrow">{t("remindAll")}</div><div className="h1">{prop.name}</div><div className="sub">{unpaid.length} {t("pendingUnits")} · {monthName(curMonth(),lang)}</div>
+    <div className="eyebrow">{t("remindAll")}</div><div className="h1">{prop.name}</div><div className="sub">{unpaid.length} {t("pendingUnits")} � {monthName(curMonth(),lang)}</div>
     {doneCount>0&&<div className="okline"><Check strokeWidth={2.4}/>{doneCount} {t("remindedN")}</div>}
     {unpaid.map(u=>(<div className="entry" key={u.id}><div className="top"><div className="lab"><span className="ec">{u.label}</span><span className="en">{u.tenantName}</span></div>
       <button className="btn green" style={{width:"auto",padding:"8px 13px",fontSize:13}} onClick={()=>wa(u)}><MessageCircle strokeWidth={2.2}/>{t("whatsapp")}</button></div>
       <div className="meta"><span>{fmtAmt(u.monthlyRent)} TZS</span><span>{remindedThisMonth(db,u.id)?t("reminded"):""}</span></div></div>))}
     <button className="btn ghost" style={{marginTop:6}} onClick={markAll}><Bell strokeWidth={2.2}/>{t("markAll")}</button>
-  </div>);
-}
-
-const MM=[{k:"M-Pesa",ussd:"*150*00%23",c:"#E60000"},{k:"Tigo Pesa",ussd:"*150*01%23",c:"#0A3C8C"},{k:"Airtel Money",ussd:"*150*60%23",c:"#E40000"},{k:"HaloPesa",ussd:"*150*88%23",c:"#7A2FA0"}];
-function IssueToken({unit,lang,t,db,save,onBack}){
-  const [tk,setTk]=useState(null); const [copied,setCopied]=useState(false); const [,setTick]=useState(0);
-  useEffect(()=>{if(!tk){let code=genToken();while(db.tokens[code])code=genToken();const token={code,unitId:unit.id,amount:unit.monthlyRent,status:"active",createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+TOKEN_TTL_MIN*60000).toISOString()};save({...db,tokens:{...db.tokens,[code]:token}});setTk(token);}},[]);
-  useEffect(()=>{const id=setInterval(()=>setTick(x=>x+1),1000);return()=>clearInterval(id);},[]);
-  if(!tk)return <div className="page"><div className="sub">…</div></div>;
-  const msLeft=new Date(tk.expiresAt).getTime()-Date.now(); const dead=msLeft<=0;
-  const mm=Math.max(0,Math.floor(msLeft/60000)),ss=Math.max(0,Math.floor((msLeft%60000)/1000));
-  const qrValue=`POSYS|${tk.code}|${tk.amount}|${unit.label}`;
-  const shareText=lang==="sw"?`POSys — Token ya kodi\n${unit.label} · ${unit.tenantName}\nKiasi: ${fmtAmt(tk.amount)} TZS\nToken: ${tk.code}\nInaisha baada ya dakika ${TOKEN_TTL_MIN}.`:`POSys — Rent token\n${unit.label} · ${unit.tenantName}\nAmount: ${fmtAmt(tk.amount)} TZS\nToken: ${tk.code}\nExpires in ${TOKEN_TTL_MIN} min.`;
-  const copy=async()=>{try{await navigator.clipboard.writeText(shareText);}catch { /* clipboard unavailable */ }setCopied(true);setTimeout(()=>setCopied(false),1500);};
-  const share=async()=>{try{if(navigator.share)await navigator.share({text:shareText});else copy();}catch { /* share cancelled */ }};
-  const cancelToken=async()=>{await save({...db,tokens:{...db.tokens,[tk.code]:{...db.tokens[tk.code],status:"cancelled"}}});onBack();};
-  return(<div className="page"><button className="backbtn" onClick={onBack}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
-    <div className="token"><div className="tktop"><div className="tkhead"><span className="tkbrand"><KeyRound strokeWidth={2.2}/>{t("tokenTitle")}</span>
-      <span className={"tktimer"+(dead?" dead":"")}><Clock strokeWidth={2.4}/>{dead?t("expired"):`${pad2(mm)}:${pad2(ss)}`}</span></div>
-      <div className="tkamt">{fmtAmt(tk.amount)} <small>TZS</small></div><div className="tkmeta"><b>{unit.label}</b> · {unit.tenantName}</div></div>
-      <div className="perf"/>
-      <div className="tkstub"><div className="qrwrap"><div className="qrcard"><QRCode value={qrValue} size={142}/></div></div>
-        <div className="stublbl">{t("enterCode")}</div><div className="tkcode">{tk.code}</div></div></div>
-    <div className="copyrow"><button className="btn ghost" onClick={copy}>{copied?<><Check strokeWidth={2.4}/>{t("copied")}</>:<><Copy strokeWidth={2.1}/>{t("copyCode")}</>}</button>
-      <button className="btn primary" onClick={share}><Share2 strokeWidth={2.1}/>{t("share")}</button></div>
-    <div className="paybox"><div className="pt"><Smartphone strokeWidth={2.2}/>{t("payByMobile")}</div>
-      <div className="pr">{fmtAmt(tk.amount)} TZS · {t("payRef")}: <b>{tk.code}</b></div>
-      <div className="pmgrid">{MM.map(m=>(<a key={m.k} className="pm" href={`tel:${m.ussd}`}><span className="pmdot" style={{background:m.c}}/>{m.k}</a>))}</div>
-      <div className="payproto">{t("payProto")}</div></div>
-    <div className="tkhint">{t("showTenant")}</div>
-    <button className="btn ghost" style={{marginTop:12,color:"var(--red)",borderColor:"#F3C2CC"}} onClick={cancelToken}>{t("cancelToken")}</button>
   </div>);
 }
 
@@ -798,13 +721,13 @@ function CollectView({db,lang,t,save}){
   if(phase==="used")return <Verdict cls="amber" icon={<AlertTriangle strokeWidth={2.2}/>} title={t("usedTitle")} sub={t("usedSub")} btn={t("payAnother")} onBtn={reset}/>;
   if(phase==="expired")return <Verdict cls="amber" icon={<Clock strokeWidth={2.2}/>} title={t("expiredTitle")} sub={t("expiredSub")} btn={t("payAnother")} onBtn={reset}/>;
   if(phase==="recorded"){const f=unitOf(tk);return(<div className="page"><div className="verdict green"><div className="vicon"><CheckCircle2 strokeWidth={2.2}/></div><h2>{t("recordedTitle")}</h2><p>{t("recordedSub")}</p>
-    <div className="vcard"><div className="ln"><span className="k">{t("unit")}</span><span className="v">{f?.unit.label} · {f?.unit.tenantName}</span></div>
+    <div className="vcard"><div className="ln"><span className="k">{t("unit")}</span><span className="v">{f?.unit.label} � {f?.unit.tenantName}</span></div>
       <div className="ln"><span className="k">{monthName(curMonth(),lang)}</span><span className="v amt">{fmtAmt(amount)} TZS</span></div>
-      <div className="ln"><span className="k">{t("method")}</span><span className="v">{t("methodToken")} · {tk.code}</span></div></div></div>
+      <div className="ln"><span className="k">{t("method")}</span><span className="v">{t("methodToken")} � {tk.code}</span></div></div></div>
     <button className="btn primary" onClick={reset}><RefreshCw strokeWidth={2.2}/>{t("payAnother")}</button></div>);}
   if(phase==="confirm"){const f=unitOf(tk);return(<div className="page"><div className="detailcard"><div className="dtop"><span className="dcode">{tk.code}</span><span className="ustat s-due"><span className="pd"/>{t("statusDue")}</span></div>
     <div className="tkamt" style={{fontSize:26}}>{fmtAmt(tk.amount)} <small>TZS</small></div>
-    <div className="drows" style={{marginTop:11}}><div className="drow"><span className="k">{t("unit")}</span><span className="v">{f?.unit.label} · {TYPE[lang][f?.unit.type]||f?.unit.type}</span></div>
+    <div className="drows" style={{marginTop:11}}><div className="drow"><span className="k">{t("unit")}</span><span className="v">{f?.unit.label} � {TYPE[lang][f?.unit.type]||f?.unit.type}</span></div>
       <div className="drow"><span className="k">{t("tenant")}</span><span className="v">{f?.unit.tenantName}</span></div></div></div>
     <div className="eyebrow" style={{marginBottom:10}}>{t("confirmTitle")}</div>
     <div className="field amt"><label>{t("received")}</label><input value={amount} onChange={e=>setAmount(e.target.value)} inputMode="numeric"/></div>
@@ -812,7 +735,7 @@ function CollectView({db,lang,t,save}){
     <button className="btn ghost" style={{marginTop:10}} onClick={reset}>{t("payAnother")}</button></div>);}
 
   return(<div className="page"><div className="eyebrow">{t("tCollect")}</div><div className="h1">{t("collectTitle")}</div><div className="sub">{t("collectSub")}</div>
-    <div className="field code"><label>{t("enterCode")}</label><input value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} inputMode="numeric" placeholder="••••••" onKeyDown={e=>e.key==="Enter"&&find()}/></div>
+    <div className="field code"><label>{t("enterCode")}</label><input value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} inputMode="numeric" placeholder="" onKeyDown={e=>e.key==="Enter"&&find()}/></div>
     {scanErr&&<div className="alert"><AlertTriangle strokeWidth={2.2}/><span>{scanErr}</span></div>}
     <div className="payrow"><button className="btn primary" onClick={()=>find()}><Search strokeWidth={2.2}/>{t("find")}</button>
       {canScan&&<button className="btn green" onClick={startScan}><ScanLine strokeWidth={2.2}/>{t("scan")}</button>}</div>
@@ -840,9 +763,9 @@ function SimView({db,lang,t,save,pid,setPid}){
       <div className="simrow"><span className="sl">{t("currentTot")}</span><span className="sv">{fmtAmt(currentTot)} TZS</span></div>
       <div className="simrow"><span className="sl">{t("projected")} (+{pct}%)</span><span className="sv up">{fmtAmt(projTot)} TZS</span></div>
       <div className="simrow"><span className="sl">{t("change")}</span><span className="sv up">+{fmtAmt(projTot-currentTot)} TZS</span></div>
-      <div className="simrow"><span className="sl">{risk==="low"?t("riskLow"):risk==="moderate"?t("riskMod"):t("riskHigh")} · {t("estRetention")}</span><span className="sv">{retention}/{occ.length}</span></div>
+      <div className="simrow"><span className="sl">{risk==="low"?t("riskLow"):risk==="moderate"?t("riskMod"):t("riskHigh")} � {t("estRetention")}</span><span className="sv">{retention}/{occ.length}</span></div>
       <div className="cyclelab" style={{margin:"14px 2px 8px"}}>{t("perUnit")}</div>
-      <div className="puList">{occ.map(u=>{const nu=Math.round(u.monthlyRent*(1+pct/100));return(<div className="puItem" key={u.id}><span className="pname">{u.label} · {u.tenantName}</span><span className="pval">{fmtAmt(u.monthlyRent)} → <b>{fmtAmt(nu)}</b></span></div>);})}</div>
+      <div className="puList">{occ.map(u=>{const nu=Math.round(u.monthlyRent*(1+pct/100));return(<div className="puItem" key={u.id}><span className="pname">{u.label} � {u.tenantName}</span><span className="pval">{fmtAmt(u.monthlyRent)}  <b>{fmtAmt(nu)}</b></span></div>);})}</div>
       {applied&&<div className="okline"><Check strokeWidth={2.4}/>{t("appliedMsg")}</div>}
       <button className="btn primary" onClick={apply}><TrendingUp strokeWidth={2.2}/>{t("applyRents")} (+{pct}%)</button>
     </>)}
@@ -869,7 +792,7 @@ function BookView({db,lang,t}){
     {payments.length===0&&<div className="empty">{t("empty")}</div>}
     {payments.length>0&&list.length===0&&<div className="empty">{t("noRes")}</div>}
     {list.map(p=>(<div className="entry" key={p.id}><div className="top"><div className="lab"><span className="ec">{p.label}</span><span className="en">{p.tenantName}</span></div><span className="eamt">{fmtAmt(p.amount)} TZS</span></div>
-      <div className="meta"><span>{p.propertyName} · {fmtDateTime(p.at,lang)}</span><span className={"chip "+p.method}>{p.method==="token"?t("methodToken"):t("methodCash")}</span></div></div>))}
+      <div className="meta"><span>{p.propertyName} � {fmtDateTime(p.at,lang)}</span><span className={"chip "+p.method}>{p.method==="token"?t("methodToken"):t("methodCash")}</span></div></div>))}
   </div>);
 }
 
@@ -887,7 +810,7 @@ function HotelOverview({db,lang,t,save}){
 
   return(<div className="page">
     <div className="sumcard"><div className="sumtop"><span className="lab">{t("occupancy")}</span><span className="mo">{t("occToday")}</span></div>
-      <div className="sumamt">{occupiedCount} <small className="of">/ {rooms.length} · {occRate}%</small></div>
+      <div className="sumamt">{occupiedCount} <small className="of">/ {rooms.length} � {occRate}%</small></div>
       <div className="bar"><div style={{width:occRate+"%"}}/></div>
       <div className="sumfoot"><span><span className="dot" style={{background:"var(--green)"}}/>{stays.filter(s=>s.status==="in").length} {t("currentGuests")}</span><span>{t("revenueIn")} <b>{fmtAmt(revenueIn)}</b></span></div></div>
     <div className="actrow" style={{marginBottom:14}}>
@@ -899,7 +822,7 @@ function HotelOverview({db,lang,t,save}){
       <div className="ugrid">{rooms.map(r=>{const a=activeOf(r.id);return(<div className="utile" key={r.id} style={{cursor:"default"}}>
         <div className="ut"><span className="ulabel">{r.label}</span></div>
         <div className="uname">{a?a.guestName:t("available")}</div>
-        <div className="utype">{HTYPE[lang][r.type]||r.type} · {fmtAmt(r.rate)}</div>
+        <div className="utype">{HTYPE[lang][r.type]||r.type} � {fmtAmt(r.rate)}</div>
         <div><span className={"ustat "+(a?"s-overdue":"s-paid")}><span className="pd"/>{a?t("occupied"):t("available")}</span></div>
       </div>);})}</div>
     )}
@@ -931,12 +854,12 @@ function CheckInForm({db,t,lang,onBack,onDone}){
   return(<div className="page"><button className="backbtn" onClick={onBack}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
     <div className="eyebrow">{t("checkIn")}</div><div className="h1">{t("checkIn")}</div><div className="sub">&nbsp;</div>
     <div className="row2"><div className="field"><label>{t("guestName")}</label><input value={name} onChange={e=>setName(e.target.value)} placeholder="Hamisi Juma"/></div>
-      <div className="field"><label>{t("phone")}</label><input value={phone} onChange={e=>setPhone(e.target.value)} inputMode="tel" placeholder="0713…"/></div></div>
-    <div className="row2"><div className="field"><label>{t("room")}</label><select value={roomId} onChange={e=>setRoomId(e.target.value)}>{free.map(r=><option key={r.id} value={r.id}>{r.label} · {HTYPE[lang][r.type]}</option>)}</select></div>
+      <div className="field"><label>{t("phone")}</label><input value={phone} onChange={e=>setPhone(e.target.value)} inputMode="tel" placeholder="0713."/></div></div>
+    <div className="row2"><div className="field"><label>{t("room")}</label><select value={roomId} onChange={e=>setRoomId(e.target.value)}>{free.map(r=><option key={r.id} value={r.id}>{r.label} � {HTYPE[lang][r.type]}</option>)}</select></div>
       <div className="field"><label>{t("nights")}</label><input value={nights} onChange={e=>setNights(e.target.value.replace(/\D/g,""))} inputMode="numeric"/></div></div>
     <div className="row2"><div className="field amt"><label>{t("ratePerNight")}</label><input value={rate} onChange={e=>setRate(e.target.value)} inputMode="numeric"/></div>
       <div className="field"><label>{t("checkInDate")}</label><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></div></div>
-    <div className="simrow"><span className="sl">{t("total")} · {n} {t("nightsShort")}</span><span className="sv">{fmtAmt(total)} TZS</span></div>
+    <div className="simrow"><span className="sl">{t("total")} � {n} {t("nightsShort")}</span><span className="sv">{fmtAmt(total)} TZS</span></div>
     <button className="btn green" style={{marginTop:14}} disabled={!ok} onClick={submit}><LogIn strokeWidth={2.2}/>{t("checkInBtn")}</button>
   </div>);
 }
@@ -945,10 +868,10 @@ function HotelGuests({db,lang,t,save}){
   const past=db.hotel.stays.filter(s=>s.status==="out").sort((a,b)=>new Date(b.checkedOutAt)-new Date(a.checkedOutAt));
   const checkout=async(id)=>{await save(hotelCheckOut(db,id));};
   const Card=({s,active})=>(<div className="guest"><div className="gtop"><div><div className="gname">{s.guestName}</div><div className="grow" style={{marginTop:3}}>{s.phone}</div></div><span className="groom">{s.roomLabel}</span></div>
-    <div className="grow"><span>{fmtDay(s.checkIn,lang)} → {fmtDay(s.checkOut,lang)}</span><b>{s.nights} {t("nightsShort")}</b></div>
+    <div className="grow"><span>{fmtDay(s.checkIn,lang)}  {fmtDay(s.checkOut,lang)}</span><b>{s.nights} {t("nightsShort")}</b></div>
     <div className="grow"><span>{t("total")}</span><b className="gtot">{fmtAmt(s.nights*s.ratePerNight)} TZS</b></div>
     {active&&<button className="btn ghost" style={{marginTop:10}} onClick={()=>checkout(s.id)}><LogOut strokeWidth={2.2}/>{t("checkOut")}</button>}</div>);
-  return(<div className="page"><div className="eyebrow">{t("hGuests")}</div><div className="h1">{t("currentGuests")}</div><div className="sub">{current.length} · {t("occToday")}</div>
+  return(<div className="page"><div className="eyebrow">{t("hGuests")}</div><div className="h1">{t("currentGuests")}</div><div className="sub">{current.length} � {t("occToday")}</div>
     {current.length===0?<div className="empty">{t("noGuests")}</div>:current.map(s=><Card key={s.id} s={s} active/>)}
     {past.length>0&&<><div className="subhead" style={{marginTop:18}}>{t("pastGuests")}</div>{past.map(s=><Card key={s.id} s={s}/>)}</>}
   </div>);

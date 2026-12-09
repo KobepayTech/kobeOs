@@ -53,6 +53,7 @@ class EnvVars {
   @IsOptional() @IsString() SCRAPE_CREATORS_API_KEY?: string;
 
   /** PalmPesa payment gateway (https://documentation.palmpesa.co.tz) */
+  @IsOptional() @IsString() KOBETECH_SUPER_ADMIN_IDS?: string;
   @IsOptional() @IsString() PALMPESA_API_TOKEN?: string;
   @IsOptional() @IsString() PALMPESA_CHECKOUT_EMAIL?: string;
   @IsOptional() @IsNumber() PALMPESA_USER_ID?: number;

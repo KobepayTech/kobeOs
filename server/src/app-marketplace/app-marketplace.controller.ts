@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { AppMarketplaceService } from './app-marketplace.service';
 import { ModuleEntitlementsService } from './module-entitlements.service';
@@ -74,5 +75,14 @@ export class AppMarketplaceController {
     @Param('transactionId') transactionId: string,
   ) {
     return this.service.paymentStatus(userId, transactionId);
+  }
+  @Public()
+  @Post('palmpesa/callback')
+  @HttpCode(200)
+  async palmPesaCallback(@Body() payload: Record<string, unknown>) {
+    if (typeof payload?.transaction_id === 'string' && typeof payload?.order_id === 'string') {
+      await this.service.reconcilePalmPesaCallback(payload.transaction_id, payload.order_id);
+    }
+    return { received: true };
   }
 }
