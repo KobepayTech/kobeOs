@@ -7,10 +7,11 @@ import { HotelBooking, HotelGuest, HotelRoom, HotelTenant } from '../hotel/hotel
 import { PlatformModule } from '../platform/platform.module';
 import { LALA_ENTITIES } from './lala.entity';
 import { LalaController, LalaPublicController } from './lala.controller';
+import { ContinuityModule } from '../cloud-continuity/continuity.module';
 import { LalaService } from './lala.service';
 
 @Module({
-  imports: [NotificationsModule, TypeOrmModule.forFeature([LalaPhoneChallenge, ...LALA_ENTITIES, HotelTenant, HotelRoom, HotelBooking, HotelGuest]), PlatformModule],
+  imports: [NotificationsModule, ContinuityModule, TypeOrmModule.forFeature([LalaPhoneChallenge, ...LALA_ENTITIES, HotelTenant, HotelRoom, HotelBooking, HotelGuest]), PlatformModule],
   controllers: [LalaController, LalaPublicController], providers: [LalaService, LalaIdentityService], exports: [LalaService],
 })
 export class LalaModule {}

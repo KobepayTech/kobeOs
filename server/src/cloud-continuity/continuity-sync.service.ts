@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Not, Repository, type FindOptionsWhere } from 'typeorm';
 import { CloudOutboxRecord, CloudRoomAllotment } from './continuity.entity';
 import { CommerceProductMedia, ProductSnippet } from '../commerce/commerce.entity';
-import { HotelRoom, HotelTenant } from '../hotel/hotel.entity';
+import { HotelBooking, HotelRoom, HotelTenant } from '../hotel/hotel.entity';
 import { ContinuityService, type CloudBookingPayload } from './continuity.service';
+import { LalaHotelProfile } from '../lala/lala.entity';
 import { blocksLocalSale } from './continuity.rules';
 
 /**
@@ -16,10 +17,12 @@ import { blocksLocalSale } from './continuity.rules';
  * docs/ONLINE_CONTINUITY.md.
  */
 export interface CatalogueSnapshot {
-  hotels: Array<{ id: string; ownerId: string; name: string; slug: string; currency: string }>;
+  hotels: Array<{ id: string; ownerId: string; name: string; slug: string; currency: string; location?: string; phone?: string; logoUrl?: string | null }>;
+  lalaProfiles?: Array<Pick<LalaHotelProfile, 'ownerId' | 'hotelId' | 'description' | 'amenities' | 'images' | 'policies' | 'hiddenFromLala'>>;
+  lalaBookingStatuses?: Array<{ ownerId: string; originId: string; status: HotelBooking['status'] }>;
   rooms: Array<{
     id: string; ownerId: string; hotelId: string | null; roomNumber: string;
-    type: string; rate: number; currency: string; capacity: number;
+    type: string; rate: number; currency: string; capacity: number; imageUrl?: string; status?: HotelRoom['status'];
   }>;
   allotments: Array<{
     id: string; ownerId: string; hotelId: string; roomId: string;
@@ -116,17 +119,23 @@ export class ContinuitySyncService {
    * Everything the cloud needs, restricted to inventory actually allotted to
    * it.
    *
-   * Only rooms with a live allotment and products with a non-zero allowance
-   * are sent. A cloud holding the full catalogue would be able to offer
-   * inventory the origin never gave it, which is the overselling the allotment
-   * model exists to prevent — and it would copy more data than the job needs.
+   * Rooms with active allotments can be confirmed in the cloud. Hotel owners
+   * can also publish rooms that require approval. Products still need a
+   * non-zero allowance to be included.
    */
   async buildCatalogueSnapshot(): Promise<CatalogueSnapshot> {
     const liveAllotments = (await this.allotments.find())
       .filter((a) => blocksLocalSale(a.status, a.acknowledgedAt));
 
     const roomIds = [...new Set(liveAllotments.map((a) => a.roomId))];
-    const rooms = roomIds.length ? await this.rooms.find({ where: { id: In(roomIds) } }) : [];
+    const profiles = await this.ds.getRepository(LalaHotelProfile).find();
+    const requestsEnabled = profiles.filter(profile => !profile.hiddenFromLala && profile.policies?.allowCloudRequests === true);
+    const requestHotelIds = requestsEnabled.map(profile => profile.hotelId);
+    const roomCriteria: FindOptionsWhere<HotelRoom>[] = [];
+    if (roomIds.length) roomCriteria.push({ id: In(roomIds) });
+    if (requestHotelIds.length) roomCriteria.push({ hotelId: In(requestHotelIds) });
+    const rooms = roomCriteria.length ? await this.rooms.find({ where: roomCriteria }) : [];
+    const cloudBookings = await this.ds.getRepository(HotelBooking).find({ where: { cloudOriginId: Not(IsNull()) } });
     const hotelIds = [...new Set(rooms.map((r) => r.hotelId).filter((id): id is string => Boolean(id)))];
     const hotels = hotelIds.length ? await this.hotels.find({ where: { id: In(hotelIds) } }) : [];
 
@@ -138,13 +147,23 @@ export class ContinuitySyncService {
       takenAt: new Date().toISOString(),
       hotels: hotels.map((h) => ({
         id: h.id, ownerId: h.ownerId, name: h.name,
-        slug: (h as unknown as { slug?: string }).slug ?? '',
-        currency: (h as unknown as { currency?: string }).currency ?? 'TZS',
+        slug: h.slug, currency: h.currency, location: h.location, phone: h.phone, logoUrl: h.logoUrl,
       })),
+      lalaProfiles: profiles.map(profile => ({
+        ownerId: profile.ownerId, hotelId: profile.hotelId, description: profile.description,
+        amenities: profile.amenities, images: profile.images, hiddenFromLala: profile.hiddenFromLala,
+        policies: {
+          allowCloudRequests: profile.policies?.allowCloudRequests === true,
+          freeCancellation: profile.policies?.freeCancellation === true,
+          cancellationTerms: typeof profile.policies?.cancellationTerms === 'string' ? profile.policies.cancellationTerms : '',
+        },
+      })),
+      lalaBookingStatuses: cloudBookings.flatMap(booking => booking.cloudOriginId && booking.status !== 'PENDING'
+        ? [{ ownerId: booking.ownerId, originId: booking.cloudOriginId, status: booking.status }] : []),
       rooms: rooms.map((r) => ({
         id: r.id, ownerId: r.ownerId, hotelId: r.hotelId ?? null,
         roomNumber: r.roomNumber, type: r.type, rate: Number(r.rate),
-        currency: r.currency, capacity: Number(r.capacity),
+        currency: r.currency, capacity: Number(r.capacity), imageUrl: r.imageUrl ?? '', status: r.status,
       })),
       allotments: liveAllotments.map((a) => ({
         id: a.id, ownerId: a.ownerId, hotelId: a.hotelId, roomId: a.roomId,
@@ -403,24 +422,27 @@ export class ContinuitySyncService {
         // updated on conflict because a public URL that moves under a guest
         // mid-outage would break links already handed out.
         await tx.query(
-          `INSERT INTO hotel_tenants (id, "ownerId", slug, name, currency)
-           VALUES ($1, $2, $3, $4, $5)
+          `INSERT INTO hotel_tenants (id, "ownerId", slug, name, currency, location, phone, "logoUrl")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            ON CONFLICT (id) DO UPDATE SET
-             name = EXCLUDED.name, currency = EXCLUDED.currency`,
+             name = EXCLUDED.name, currency = EXCLUDED.currency, location = EXCLUDED.location,
+             phone = EXCLUDED.phone, "logoUrl" = EXCLUDED."logoUrl"`,
           [hotel.id, hotel.ownerId, hotel.slug || `hotel-${hotel.id.slice(0, 8)}`,
-            hotel.name, hotel.currency || 'TZS'],
+            hotel.name, hotel.currency || 'TZS', hotel.location ?? '', hotel.phone ?? '', hotel.logoUrl ?? null],
         );
       }
       for (const room of snapshot.rooms ?? []) {
         await tx.query(
-          `INSERT INTO hotel_rooms (id, "ownerId", "hotelId", "roomNumber", type, rate, currency, capacity)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `INSERT INTO hotel_rooms (id, "ownerId", "hotelId", "roomNumber", type, rate, currency, capacity, "imageUrl", status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, 'available'))
            ON CONFLICT (id) DO UPDATE SET
              "roomNumber" = EXCLUDED."roomNumber", type = EXCLUDED.type,
              rate = EXCLUDED.rate, currency = EXCLUDED.currency,
-             capacity = EXCLUDED.capacity`,
+             capacity = EXCLUDED.capacity,
+             "imageUrl" = COALESCE($9, hotel_rooms."imageUrl"),
+             status = COALESCE($10, hotel_rooms.status)`,
           [room.id, room.ownerId, room.hotelId, room.roomNumber, room.type,
-            room.rate, room.currency, room.capacity],
+            room.rate, room.currency, room.capacity, room.imageUrl ?? null, room.status ?? null],
         );
       }
       for (const allotment of snapshot.allotments ?? []) {
@@ -431,6 +453,32 @@ export class ContinuitySyncService {
              "fromDate" = EXCLUDED."fromDate", "toDate" = EXCLUDED."toDate"`,
           [allotment.id, allotment.ownerId, allotment.hotelId, allotment.roomId,
             allotment.fromDate, allotment.toDate],
+        );
+      }
+      for (const profile of snapshot.lalaProfiles ?? []) {
+        await tx.query(
+          `INSERT INTO lala_hotel_profiles ("ownerId", "hotelId", description, amenities, images, policies, "hiddenFromLala")
+           SELECT $1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7
+           WHERE EXISTS (SELECT 1 FROM hotel_tenants WHERE id = $2 AND "ownerId" = $1)
+           ON CONFLICT ("ownerId", "hotelId") DO UPDATE SET
+             description = EXCLUDED.description, amenities = EXCLUDED.amenities, images = EXCLUDED.images,
+             policies = EXCLUDED.policies, "hiddenFromLala" = EXCLUDED."hiddenFromLala"`,
+          [profile.ownerId, profile.hotelId, profile.description, JSON.stringify(profile.amenities),
+            JSON.stringify(profile.images), JSON.stringify(profile.policies), profile.hiddenFromLala],
+        );
+      }
+      for (const booking of snapshot.lalaBookingStatuses ?? []) {
+        await tx.query(
+          `UPDATE hotel_bookings SET status = $3, "updatedAt" = now()
+           WHERE id::text = $1 AND "ownerId" = $2 AND status <> $3
+             AND (
+               ($3 = 'CONFIRMED' AND status = 'PENDING')
+               OR ($3 = 'CHECKED_IN' AND status IN ('PENDING', 'CONFIRMED'))
+               OR ($3 = 'CHECKED_OUT' AND status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN'))
+               OR ($3 = 'CANCELLED' AND status IN ('PENDING', 'CONFIRMED'))
+             )
+             AND EXISTS (SELECT 1 FROM cloud_outbox WHERE "ownerId" = $2 AND kind = 'BOOKING' AND "originId" = $1)`,
+          [booking.originId, booking.ownerId, booking.status],
         );
       }
       for (const product of snapshot.products ?? []) {
