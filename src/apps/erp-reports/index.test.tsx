@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
@@ -43,7 +44,7 @@ it('shows reported order activity only, separates currencies and exports only da
 
   fireEvent.click(exportButton());
   expect(click).toHaveBeenCalledTimes(1);
-  expect(click.mock.instances[0].download).toBe('kobe-completed-order-activity.csv');
+  expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('kobe-completed-order-activity.csv');
   const csv = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
