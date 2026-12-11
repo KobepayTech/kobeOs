@@ -1,5 +1,5 @@
 import { UserOnboarding } from '../onboarding/onboarding.entity';
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { CheckoutPaymentDetails, PosOrder, PosOrderItem, PosProduct } from './pos.entity';
@@ -165,6 +165,21 @@ export class OrdersService {
             return { ...existing, items, discount: null, receipt: null, pickTicket: null, receivable: null, journal: [] };
           }
           throw new BadRequestException('This reservation already has an order');
+        }
+      }
+
+      if (checkout?.storefrontRequestHash) {
+        // The public browser may lose the response after the checkout is
+        // committed. Serialize equal references before touching stock.
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`storefront-order:${uid}:${dto.orderNumber}`]);
+        const existing = await orderRepo.findOneBy({ ownerId: uid, orderNumber: dto.orderNumber });
+        if (existing) {
+          if (existing.checkoutPaymentState &&
+              existing.checkoutPaymentDetails?.storefrontRequestHash === checkout.storefrontRequestHash) {
+            const items = await itemRepo.findBy({ ownerId: uid, orderId: existing.id });
+            return { ...existing, items, discount: null, receipt: null, pickTicket: null, receivable: null, journal: [] };
+          }
+          throw new ConflictException('This order reference is already linked to a different checkout.');
         }
       }
 

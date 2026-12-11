@@ -1,8 +1,8 @@
 import { repairCatalogImages } from '../media/repair-catalog-images';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { StoreSettings } from '../store-settings/store-settings.entity';
 import { PosOrder, PosOrderItem, PosProduct } from '../pos/pos.entity';
 import { WarehousePickTicket } from '../warehouse/pick-ticket.entity';
@@ -20,6 +20,7 @@ export interface PublicStoreResponse {
   settings: StoreSettings;
   products: PosProduct[];
   total: number;
+  checkout: { mobileMoney: boolean };
 }
 
 @Injectable()
@@ -270,10 +271,37 @@ export class StoreService {
     if (dto.fulfillmentMethod && !fulfillmentLocation) {
       throw new BadRequestException('Enter a pickup location or delivery address.');
     }
-    const method = dto.paymentMethod?.trim().toUpperCase();
-    const collectsMobile = !!dto.liveCheckoutToken?.trim() && method === 'MOBILE';
-    if (dto.liveCheckoutToken?.trim() && method && !['CASH', 'MOBILE', 'BNPL'].includes(method)) {
+    const method = dto.paymentMethod?.trim().toUpperCase() || 'CASH';
+    if (!['CASH', 'MOBILE', 'BNPL'].includes(method)) {
       throw new BadRequestException('Choose mobile money, cash on pickup or delivery, or approved credit.');
+    }
+    const collectsMobile = method === 'MOBILE';
+    const regularMobile = collectsMobile && !dto.liveCheckoutToken?.trim();
+    let storefrontRequestHash: string | undefined;
+    if (regularMobile) {
+      if (!/^[a-zA-Z0-9-]{8,80}$/.test(dto.orderNumber)) {
+        throw new BadRequestException('Use a valid mobile checkout reference.');
+      }
+      // Include terms the customer controls, not prices they cannot see or
+      // provider state. An equal network retry reads the same order; a changed
+      // request cannot replace that order or initiate another prompt.
+      storefrontRequestHash = createHash('sha256').update(JSON.stringify({
+        lines: dto.lines.map(({ productId, quantity }) => [productId, quantity]),
+        phone: this.normalizePhone(dto.customerPhone || ''),
+        name: dto.customerName?.trim(),
+        fulfillment: dto.fulfillmentMethod,
+        location: fulfillmentLocation,
+        coupon: dto.couponCode?.trim().toUpperCase(),
+        loyaltyCode: dto.loyaltyCode?.trim().toUpperCase(),
+        reward: dto.redeemFreeJerseyProductId,
+      })).digest('hex');
+      const existing = await this.orderRepo.findOneBy({ ownerId, orderNumber: dto.orderNumber });
+      if (existing) {
+        if (existing.checkoutPaymentState && existing.checkoutPaymentDetails?.storefrontRequestHash === storefrontRequestHash) {
+          return this.socialPayments.publicState(existing);
+        }
+        throw new ConflictException('This order reference is already linked to a different checkout.');
+      }
     }
     const customer = dto.customerPhone
       ? await this.findCustomerByPhone(ownerId, dto.customerPhone)
@@ -383,7 +411,7 @@ export class StoreService {
     }
 
     const publicDto = {
-      orderNumber: paymentSetup ? `SOCIAL-${liveAttribution!.comment.id}` : dto.orderNumber,
+      orderNumber: paymentSetup && liveAttribution ? `SOCIAL-${liveAttribution.comment.id}` : dto.orderNumber,
       lines: safeLines,
       paymentMethod: method,
       couponCode: dto.couponCode?.trim().toUpperCase() || undefined,
@@ -404,7 +432,7 @@ export class StoreService {
     if (paymentSetup) {
       const member = customer ?? (await this.ensureCustomer(ownerId, { name: dto.customerName!, phone: dto.customerPhone! })).customer;
       const pending = await this.orders.create(ownerId, publicDto, {
-        ...paymentSetup, loyaltyCustomerId: member.id, rewardCustomerId: rewardProductId ? member.id : undefined,
+        ...paymentSetup, storefrontRequestHash, loyaltyCustomerId: member.id, rewardCustomerId: rewardProductId ? member.id : undefined,
       });
       return this.socialPayments.publicState(await this.socialPayments.reconcile(pending));
     }
@@ -504,7 +532,8 @@ export class StoreService {
     if (!order) throw new NotFoundException('Order not found');
     // Mismatched phone is reported as "not found" so we don't confirm an
     // order exists when the wrong phone is supplied (no enumeration).
-    if (!phone || order.customerPhone !== phone) {
+    const normalizedPhone = this.normalizePhone(phone);
+    if (!normalizedPhone || this.normalizePhone(order.customerPhone || '') !== normalizedPhone) {
       throw new NotFoundException('Order not found');
     }
     const items = await this.itemRepo.find({ where: { ownerId, orderId: order.id } });
@@ -516,6 +545,7 @@ export class StoreService {
       currency: order.currency,
       paymentMethod: order.paymentMethod,
       paymentState: order.checkoutPaymentState,
+      fulfillmentStatus: order.status === 'COMPLETED' ? order.fulfillmentStatus : null,
       customerName: order.customerName,
       placedAt: order.createdAt,
       items: items.map((it) => ({
@@ -579,6 +609,7 @@ export class StoreService {
       };
     });
 
-    return { settings, products: enriched as unknown as PosProduct[], total };
+    const mobileMoney = await this.socialPayments.isAvailable(settings.ownerId);
+    return { settings, products: enriched as unknown as PosProduct[], total, checkout: { mobileMoney } };
   }
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, ParseIntPipe, DefaultValuePipe, Req, BadRequestException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Post, Query, ParseIntPipe, DefaultValuePipe, Req, BadRequestException, UseGuards } from '@nestjs/common';
 import { IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { Public } from '../common/public.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -125,6 +125,7 @@ export class StoreController {
    * enumeration.
    */
   @Get(':slug/orders/:orderNumber')
+  @Header('Cache-Control', 'private, no-store')
   trackOrderBySlug(
     @Param('slug') slug: string,
     @Param('orderNumber') orderNumber: string,
