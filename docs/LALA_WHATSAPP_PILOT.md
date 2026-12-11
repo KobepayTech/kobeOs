@@ -60,3 +60,26 @@ business-scoped ID delivery and native contact sharing on a real controlled
 handset. The bot replies to the business-scoped ID and asks for native contact
 sharing; it won't accept typed numbers or forwarded contacts as verification.
 Meta's contact book must include the phone on subsequent booking callbacks.
+
+## Hotel self-service
+
+In the authenticated cloud owner interface, open **Lala Distribution →
+WhatsApp booking bot → Create WhatsApp bot**. Lala reuses the saved Meta app
+settings by default, with a distinct `LALA_WA_SIGNUP_CONFIG_ID` for
+[Embedded Signup v4](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation/).
+The hotel admin authorizes Lala and verifies its dedicated phone inside
+Meta. This launch supports standard Cloud API, not a migration or
+coexistence for an existing staffed inbox.
+
+Confirm Tech Provider access and Advanced Access for WhatsApp messaging
+and management. Register the HTTPS owner dashboard origin for Meta Login,
+allow its SDK and popup, and configure the app callback at
+`/api/lala-whatsapp/webhook/embedded` with messages and account update events.
+Set cloud booking and self-service switches only after testing separately.
+Use the shared provider key for encrypted hotel credentials, a dedicated
+verify token and quote secret. The client receives no secrets. Use cloud
+auth with the same owner ID as the synced HotelOS property.
+
+Paused bots don't respond or accept bookings; pausing does not remove
+existing reservations. Automatic setup does not create a credit line,
+alter an existing staffed number or make a payment.
