@@ -157,6 +157,29 @@ export async function register(identifier: string, password: string, displayName
 
 /** Desktop registration creates the global Kobe account first, then provisions
  * the matching local identity used by the embedded backend. */
+export type PhoneSigninIntent = 'signup' | 'signin';
+
+export async function requestPhoneSignin(phone: string, language: 'en' | 'sw', desktop: boolean, intent: PhoneSigninIntent) {
+  await api('/auth/' + (desktop ? 'desktop/' : '') + 'phone/request', {
+    method: 'POST', auth: false, offlineFallback: false, signal: AbortSignal.timeout(18_000),
+    body: JSON.stringify({ phone, language, intent }),
+  });
+}
+
+export async function verifyPhoneSignin(phone: string, code: string, desktop: boolean, intent: PhoneSigninIntent, displayName?: string): Promise<AuthUser> {
+  const options = { method: 'POST', auth: false, offlineFallback: false, signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ phone, code, intent, displayName }),
+  };
+  if (desktop) {
+    const session = await api<DesktopAuthResponse>('/auth/desktop/phone/verify', options);
+    persistDesktop(session);
+    return session.user;
+  }
+  const session = await api<AuthResponse>('/auth/phone/verify', options);
+  persist(session);
+  return session.user;
+}
+
 export async function desktopRegister(identifier: string, password: string, displayName?: string): Promise<AuthUser> {
   const trimmed = identifier.trim();
   const isEmail = trimmed.includes('@');

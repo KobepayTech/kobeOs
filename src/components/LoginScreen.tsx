@@ -1,3 +1,7 @@
+import GuestCatalogue from './GuestCatalogue';
+import { setKobeLanguage, useKobeLanguage } from '@/lib/kobe-language';
+import { LanguageChoices } from './LanguageChoices';
+import { SetupChat, type SetupTurn } from '@/components/SetupChat';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -15,7 +19,6 @@ import {
   Store,
   User,
   Wifi,
-  Zap,
 } from 'lucide-react';
 import {
   login,
@@ -27,9 +30,12 @@ import {
   desktopOauthExchange,
   desktopRequestPasswordReset,
   desktopResetPassword,
+  requestPhoneSignin,
+  verifyPhoneSignin,
+  type PhoneSigninIntent,
   type AuthUser,
 } from '@/lib/auth';
-import { apiBase, ApiError } from '@/lib/api';
+import { accountApiBase, apiBase, ApiError } from '@/lib/api';
 import { clearPendingOAuth, isExpectedOAuthMessage, pendingOAuth, providerNames, providerSignInUrl, rememberOAuth } from '@/lib/oauth-flow';
 
 const IS_DESKTOP = typeof window !== 'undefined' && Boolean(window.kobeOS);
@@ -38,16 +44,14 @@ type Mode = 'create' | 'signin';
 type ConnectionState = 'checking' | 'online' | 'offline' | 'server-down';
 type SocialProvider = 'google' | 'tiktok' | 'meta';
 
-/**
- * Which sign-in methods the server can complete. Booleans only: every provider
- * is a server redirect, so the browser needs no identifier to start one.
- */
 type SignInMethods = {
   password: boolean;
-  google: { enabled: boolean };
-  tiktok: { enabled: boolean };
-  meta: { enabled: boolean };
+  phoneCode?: { enabled: boolean };
+  google?: { enabled: boolean };
+  tiktok?: { enabled: boolean };
+  meta?: { enabled: boolean };
 };
+const supportedProviders = ['google', 'meta', 'tiktok'] as const;
 
 type DesktopOAuthMessage = {
   type?: string;
@@ -65,9 +69,14 @@ export default function LoginScreen({
   const [mode, setMode] = useState<Mode>(() => pendingOAuth() || new URLSearchParams(window.location.search).get('signin') === '1' ? 'signin' : initialMode ?? 'create');
   const [pendingProvider, setPendingProvider] = useState(pendingOAuth);
   const [connection, setConnection] = useState<ConnectionState>('checking');
-  // Null until the server answers. Buttons stay hidden rather than appearing
-  // and then vanishing, and rather than appearing and then failing.
   const [methods, setMethods] = useState<SignInMethods | null>(null);
+  const language = useKobeLanguage();
+  const [guest, setGuest] = useState(false);
+  const [signupPosition, setSignupPosition] = useState(0);
+  const [returningCode, setReturningCode] = useState(false);
+  const [code, setCode] = useState('');
+  const sw = language === 'sw';
+  const t = (en: string, ki: string) => sw ? ki : en;
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [identifierKind, setIdentifierKind] = useState<'email' | 'phone'>('email');
@@ -82,14 +91,11 @@ export default function LoginScreen({
 
   // Back navigation from a provider can restore this page from the browser's
   // cache without remounting it. Show recovery instead of first-time setup.
-  // Ask the server which sign-in methods it can actually complete. Failing
-  // this call must not lock anyone out, so email and password are assumed
-  // available and only the social buttons depend on the answer.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${apiBase()}/auth/sign-in-methods`);
+        const res = await fetch(`${IS_DESKTOP ? accountApiBase() : apiBase()}/auth/sign-in-methods`, { signal: AbortSignal.timeout(5000) });
         if (!res.ok) throw new Error(String(res.status));
         const body = (await res.json()) as SignInMethods;
         if (!cancelled) setMethods(body);
@@ -231,25 +237,25 @@ export default function LoginScreen({
 
   const submit = async () => {
     if (!email.trim()) {
-      setError('Enter your email address or phone number.');
+      setError(t('Enter your email address or phone number.', 'Andika anwani yako ya barua pepe au namba ya simu.'));
       return;
     }
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
     const isPhone = /^\+?[\d\s().-]{7,20}$/.test(email.trim());
     if ((identifierKind === 'email' && !isEmail) || (identifierKind === 'phone' && !isPhone)) {
-      setError('Enter a valid email address or phone number.');
+      setError(t('Enter a valid email address or phone number.', 'Andika anwani halali ya barua pepe au namba halali ya simu.'));
       return;
     }
     if (password.length < 8) {
-      setError('Password must contain at least 8 characters.');
+      setError(t('Password must contain at least 8 characters.', 'Nenosiri lazima liwe na angalau herufi au tarakimu 8.'));
       return;
     }
     if (mode === 'create' && !displayName.trim()) {
-      setError('Enter your name or business name.');
+      setError(t('Enter your name or business name.', 'Andika jina lako au la biashara yako.'));
       return;
     }
     if (mode === 'create' && password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(t('Passwords do not match.', 'Manenosiri hayafanani.'));
       return;
     }
 
@@ -267,13 +273,13 @@ export default function LoginScreen({
       onLogin(user, mode === 'create');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setError('An account already exists for this email or phone number. Choose Sign in.');
+        setError(t('An account already exists for this email or phone number. Choose Sign in.', 'Akaunti tayari ipo kwa barua pepe au namba hii. Chagua Ingia.'));
       } else if (err instanceof ApiError && err.status === 401) {
-        setError('The email/phone or password is incorrect.');
+        setError(t('The email/phone or password is incorrect.', 'Barua pepe, namba ya simu au nenosiri si sahihi.'));
       } else if (err instanceof ApiError) {
-        setError(err.message || 'The account service rejected this request.');
+        setError(err.message || t('The account service rejected this request.', 'Huduma ya akaunti haikukubali ombi hili.'));
       } else {
-        setError('KobeOS could not reach the account service. Check the connection and try again.');
+        setError(t('KobeOS could not reach the account service. Check the connection and try again.', 'KobeOS haikuweza kufikia huduma ya akaunti. Hakiki muunganisho na ujaribu tena.'));
         checkConnection();
       }
     } finally {
@@ -281,14 +287,9 @@ export default function LoginScreen({
     }
   };
 
-  // Hide a provider the server says it cannot complete. All three are server
-  // redirects now, which bounce back with a readable error when unconfigured,
-  // so an unknown state shows them rather than hiding working sign-in.
-  const showGoogle = methods?.google?.enabled ?? true;
-  const showTikTok = methods?.tiktok?.enabled ?? true;
-  const showMeta = methods?.meta?.enabled ?? true;
-
+  const providerAvailable = (provider: SocialProvider) => methods?.[provider]?.enabled ?? true;
   const openProviderAuth = (provider: SocialProvider) => {
+    if (!providerAvailable(provider)) return;
     const url = providerSignInUrl(provider);
     rememberOAuth(provider);
     setPendingProvider(provider);
@@ -384,8 +385,109 @@ export default function LoginScreen({
   }[connection];
   const ConnectionIcon = connectionMeta.icon;
 
+  const phoneCodeEnabled = methods?.phoneCode?.enabled === true;
+  const change = (setter: (value: string) => void) => (value: string) => { setter(value); setError(''); };
+  const requestCode = async (intent: PhoneSigninIntent) => {
+    setLoading(true); setError(''); setCode('');
+    try { await requestPhoneSignin(email.trim(), language, IS_DESKTOP, intent); return true; }
+    catch (error) {
+      setError(error instanceof ApiError && error.status === 429
+        ? t('Wait one minute before requesting another code.', 'Subiri dakika moja kabla ya kuomba msimbo mwingine.')
+        : t('Could not send the code. Check the number or choose another method.', 'Msimbo haukutumwa. Hakiki namba au chagua njia nyingine.'));
+      return false;
+    } finally { setLoading(false); }
+  };
+  const finishCode = async (intent: PhoneSigninIntent) => {
+    setLoading(true); setError('');
+    try {
+      const user = await verifyPhoneSignin(email.trim(), code.trim(), IS_DESKTOP, intent, intent === 'signup' ? displayName.trim() : undefined);
+      clearPendingOAuth();
+      onLogin(user, intent === 'signup');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setError(intent === 'signup'
+          ? t('This number already has an account. Choose Sign in.', 'Namba hii tayari ina akaunti. Chagua Ingia.')
+          : t('Use your existing sign-in method for this account.', 'Tumia njia uliyozoea kuingia kwenye akaunti hii.'));
+      } else {
+        setError(t('Could not verify the code. Check it, request another, or choose another method.',
+          'Msimbo haujathibitishwa. Uhakiki, omba mwingine, au chagua njia nyingine.'));
+      }
+    } finally { setLoading(false); }
+  };
+  const otpTurns = (intent: PhoneSigninIntent): SetupTurn[] => [
+    { id: 'phone', prompt: t('Which number should receive your code?', 'Tutume msimbo kwenye namba gani?'),
+      value: email, change: change(setEmail), type: 'tel', autoComplete: 'tel', privateAnswer: true,
+      pattern: '[+]?[0-9 ]{7,20}', hint: t('Include your country code, for example +255.', 'Weka msimbo wa nchi, kwa mfano +255.'),
+      beforeNext: () => requestCode(intent) },
+    { id: 'code', prompt: t('What six-digit code did you receive?', 'Umepokea msimbo gani wa tarakimu sita?'),
+      value: code, change: change(setCode), pattern: '[0-9]{6}', autoComplete: 'one-time-code', privateAnswer: true },
+  ];
+  const resend = (intent: PhoneSigninIntent) => <button type="button" disabled={loading}
+    onClick={() => void requestCode(intent)}>{t('Resend code', 'Tuma msimbo tena')}</button>;
+
+  if (guest) return <GuestCatalogue sw={sw} back={() => setGuest(false)} />;
+  if (mode === 'signin' && returningCode && phoneCodeEnabled) {
+    return <main lang={language} className="flex min-h-[100dvh] flex-col justify-center bg-[#f7f8f5] px-4 py-10">
+      <SetupChat key="returning-phone-code" language={language} turns={otpTurns('signin')} submit={() => void finishCode('signin')}
+        finish={t('Verify code', 'Thibitisha msimbo')} busy={loading} error={error} beforeSubmit={resend('signin')}
+        footer={<button type="button" disabled={loading} onClick={() => { setReturningCode(false); setCode(''); setError(''); }}>
+          {t('Use password or another method', 'Tumia nenosiri au njia nyingine')}
+        </button>} />
+    </main>;
+  }
+  if (mode === 'create' && !fpOpen) {
+    const signupWithCode = phoneCodeEnabled && identifierKind === 'phone';
+    const turns: SetupTurn[] = [
+      { id: 'language', prompt: 'English or Kiswahili?', value: sw ? 'Kiswahili' : 'English', choices:
+        (['en', 'sw'] as const).map(lang => ({ label: lang === 'sw' ? 'Kiswahili' : 'English', choose: () => setKobeLanguage(lang) })) },
+      { id: 'name', prompt: t('Hi, I’m Kobe. What should I call you?', 'Karibu! Mimi ni Kobe. Ungependa nikuitaje?'),
+        value: displayName, change: change(setDisplayName), autoComplete: 'name', allowDictation: true },
+      { id: 'method', prompt: displayName.trim() + t(', how would you like to create your account?', ', ungependa kufungua akaunti kwa njia gani?'),
+        value: identifierKind === 'email' ? t('Email', 'Barua pepe') : t('Phone number', 'Namba ya simu'), choices: [
+          ...(['email', 'phone'] as const).map(kind => ({
+            label: kind === 'email' ? t('Email', 'Barua pepe') : t('Phone number', 'Namba ya simu'),
+            choose: () => { if (identifierKind !== kind) setEmail(''); setIdentifierKind(kind); setError(''); setCode(''); },
+          })),
+          ...supportedProviders.map(provider => ({
+            label: t('Create with ', 'Tumia ') + providerNames[provider] +
+              (providerAvailable(provider) ? '' : t(' (unavailable)', ' (haipatikani)')),
+            disabled: !providerAvailable(provider), choose: () => openProviderAuth(provider), external: true,
+          })),
+        ] },
+      ...(signupWithCode ? otpTurns('signup') : [
+      { id: 'identifier', prompt: identifierKind === 'phone' ? t('What’s your phone number?', 'Namba yako ya simu ni ipi?')
+        : t('What’s your email address?', 'Anwani yako ya barua pepe ni ipi?'), value: email, change: change(setEmail),
+        type: identifierKind === 'phone' ? 'tel' : 'email', autoComplete: 'username', privateAnswer: true,
+        ...(identifierKind === 'phone' ? { pattern: '[+]?[0-9 ]{7,20}',
+          hint: t('Include your country code, for example +255. This method uses a password.', 'Weka msimbo wa nchi, kwa mfano +255. Njia hii inatumia nenosiri.') } : {}) },
+      { id: 'password', prompt: t('What password would you like to use?', 'Ungependa kutumia nenosiri gani?'),
+        value: password, change: change(setPassword), type: 'password', minLength: 8, autoComplete: 'new-password',
+        hint: t('Use at least 8 characters.', 'Tumia angalau herufi au tarakimu 8.') },
+      { id: 'confirm', prompt: t('Can you type that password once more?', 'Andika nenosiri hilo tena.'),
+        value: confirmPassword, change: change(setConfirmPassword), type: 'password', autoComplete: 'new-password' },
+      ]),
+    ];
+    return <main lang={language} className="flex min-h-[100dvh] flex-col justify-center bg-[#f7f8f5] px-4 py-10">
+      <SetupChat language={language} turns={turns} initialPosition={signupPosition} onPosition={setSignupPosition} submit={() => void (signupWithCode ? finishCode('signup') : submit())}
+        finish={signupWithCode ? t('Verify code', 'Thibitisha msimbo') : t('Create account', 'Fungua akaunti')}
+        busy={loading} error={error} beforeSubmit={<>
+          <p>{t('By continuing, you agree to the KobeOS terms.', 'Ukiendelea, unakubali masharti ya KobeOS.')}</p>
+          {signupWithCode && resend('signup')}
+        </>}
+        footer={<>
+          <button type="button" disabled={loading} onClick={() => setGuest(true)}>{t('Skip for now', 'Ruka kwa sasa')}</button>
+          <button type="button" disabled={loading} onClick={() => {
+            setMode('signin'); setError(''); setEmail(''); setPassword(''); setConfirmPassword('');
+          }}>{t('Already have an account? Sign in', 'Una akaunti? Ingia')}</button>
+        </>} />
+      {connection !== 'online' && connection !== 'checking' && <p role="status" className="mx-auto text-sm text-slate-600">
+        {t(connectionMeta.label, 'Huduma ya Kobe Cloud haipatikani')} · <button type="button" onClick={checkConnection}>{t('Retry', 'Jaribu tena')}</button>
+      </p>}
+    </main>;
+  }
   return (
     <div
+      lang={language}
       className="min-h-[100dvh] overflow-y-auto overscroll-y-contain bg-[#071321] text-[#0a1728]"
       data-surface="startup"
       style={{
@@ -402,7 +504,7 @@ export default function LoginScreen({
           <div className="absolute -right-40 bottom-0 h-96 w-96 rounded-full bg-[#ff7616]/20 blur-3xl" />
           <div className="relative flex items-center gap-3">
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#ff7616] shadow-[0_12px_30px_rgba(255,118,22,.25)]">
-              <Zap className="h-5 w-5" />
+              <img src={import.meta.env.BASE_URL + "icon-192.png"} alt="" className="h-full w-full rounded-xl" />
             </span>
             <div>
               <p className="font-black tracking-[0.18em]">KOBE</p>
@@ -411,7 +513,7 @@ export default function LoginScreen({
           </div>
 
           <div className="relative my-auto max-w-xl">
-            <p className="mb-4 text-xs font-black uppercase tracking-[0.2em] text-[#ff8a3a]">{mode === 'create' ? 'First-time setup' : 'Welcome back'}</p>
+            <p className="mb-4 text-xs font-black uppercase tracking-[0.2em] text-[#ff8a3a]">{mode === 'create' ? t('First-time setup', 'Kuanza kutumia KobeOS') : t('Welcome back', 'Karibu tena')}</p>
             <h1 className="text-4xl font-black leading-tight tracking-[-0.04em] xl:text-5xl">
               Your business OS starts with your account.
             </h1>
@@ -446,21 +548,22 @@ export default function LoginScreen({
           <div className="w-full max-w-lg pb-6">
             <div className="mb-7 lg:hidden">
               <div className="flex items-center gap-2">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#ff7616] text-white"><Zap className="h-4 w-4" /></span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#ff7616] text-white"><img src={import.meta.env.BASE_URL + "icon-192.png"} alt="" className="h-full w-full rounded-xl" /></span>
                 <span className="text-sm font-black tracking-[0.15em]">KOBE OS</span>
               </div>
             </div>
 
             <div className="rounded-[28px] border border-slate-200 bg-white p-5 shadow-[0_25px_70px_rgba(10,23,40,.09)] sm:p-8">
+              <div className="mb-4 flex justify-end"><LanguageChoices compact /></div>
               <div className="mb-6">
-                <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#ff7616]">{mode === 'create' ? 'Account setup' : 'Account sign-in'}</p>
+                <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#ff7616]">{mode === 'create' ? t('Account setup', 'Kuanzisha akaunti') : t('Account sign-in', 'Kuingia kwenye akaunti')}</p>
                 <h2 className="mt-2 text-2xl font-black tracking-[-0.03em] text-[#0a1728]">
-                  {mode === 'create' ? 'Create your Kobe account' : 'Welcome back'}
+                  {mode === 'create' ? t('Create your Kobe account', 'Fungua akaunti yako ya Kobe') : t('Welcome back', 'Karibu tena')}
                 </h2>
                 <p className="mt-2 text-xs leading-5 text-slate-500">
                   {mode === 'create'
-                    ? 'After signup, the App Store opens automatically.'
-                    : 'Sign in to restore your apps, trials and subscriptions.'}
+                    ? 'You can set up your business or go straight to the desktop.'
+                    : t('Sign in to restore your apps, trials and subscriptions.', 'Ingia ili urejeshe programu, majaribio na usajili wako.')}
                 </p>
               </div>
 
@@ -473,7 +576,7 @@ export default function LoginScreen({
                   <p className="mt-0.5 text-[10px] opacity-70">{connectionMeta.detail}</p>
                 </div>
                 {connection !== 'online' && (
-                  <button onClick={checkConnection} className="rounded-lg p-2 hover:bg-white/60" title="Retry connection">
+                  <button onClick={checkConnection} className="rounded-lg p-2 hover:bg-white/60" title={t('Retry connection', 'Jaribu kuunganisha tena')}>
                     <RefreshCw className="h-4 w-4" />
                   </button>
                 )}
@@ -485,13 +588,14 @@ export default function LoginScreen({
                     key={item}
                     onClick={() => {
                       setMode(item);
+                      setReturningCode(false);
                       setError('');
                     }}
                     className={`rounded-lg px-3 py-2.5 text-xs font-black transition ${
                       mode === item ? 'bg-white text-[#0a1728] shadow-sm' : 'text-slate-500'
                     }`}
                   >
-                    {item === 'create' ? 'Create account' : 'Sign in'}
+                    {item === 'create' ? t('Create account', 'Fungua akaunti') : t('Sign in', 'Ingia')}
                   </button>
                 ))}
               </div>
@@ -502,34 +606,26 @@ export default function LoginScreen({
                 <button type="button" onClick={() => { clearPendingOAuth(); setPendingProvider(null); setMode('signin'); }} className="mt-2 font-bold underline">Use email or phone instead</button>
               </div>}
 
-              {/* Only methods the server says it can complete. A button that
-                  cannot work is worse than no button: it reads as a broken
-                  product rather than an unconfigured one. */}
-              {(showGoogle || showTikTok || showMeta) &&
-              <div className={`mb-4 grid grid-cols-1 gap-2 ${
-                [showGoogle, showTikTok, showMeta].filter(Boolean).length > 1 ? 'sm:grid-cols-3' : ''}`}>
-                {showGoogle &&
-                <button type="button" onClick={signInWithGoogle} disabled={loading} className="flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:border-slate-400 disabled:opacity-50">
+              <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button type="button" onClick={signInWithGoogle} disabled={loading || !providerAvailable('google')} className="flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:border-slate-400 disabled:opacity-50">
                   <span aria-hidden style={{ color: '#4285F4' }} className="text-base font-black">G</span>
-                  {mode === 'create' ? 'Create with Google' : 'Sign in with Google'}
-                </button>}
-                {showTikTok &&
-                <button type="button" onClick={signInWithTikTok} disabled={loading} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-black text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50">
+                  {t('Sign in with Google', 'Ingia kupitia Google')}{providerAvailable('google') ? '' : t(' (unavailable)', ' (haipatikani)')}
+                </button>
+                <button type="button" onClick={signInWithTikTok} disabled={loading || !providerAvailable('tiktok')} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-black text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50">
                   <span aria-hidden className="text-base">♪</span>
-                  {mode === 'create' ? 'Create with TikTok' : 'Sign in with TikTok'}
-                </button>}
-                {showMeta &&
-                <button type="button" onClick={signInWithMeta} disabled={loading} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0866ff] text-xs font-bold text-white hover:bg-[#075bd8] disabled:opacity-50">
+                  {t('Sign in with TikTok', 'Ingia kupitia TikTok')}{providerAvailable('tiktok') ? '' : t(' (unavailable)', ' (haipatikani)')}
+                </button>
+                <button type="button" onClick={signInWithMeta} disabled={loading || !providerAvailable('meta')} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0866ff] text-xs font-bold text-white hover:bg-[#075bd8] disabled:opacity-50">
                   <span aria-hidden className="text-base font-black">f</span>
-                  {mode === 'create' ? 'Create with Facebook' : 'Sign in with Facebook'}
-                </button>}
-              </div>}
+                  {t('Sign in with Facebook', 'Ingia kupitia Facebook')}{providerAvailable('meta') ? '' : t(' (unavailable)', ' (haipatikani)')}
+                </button>
+              </div>
 
-              <p className="mb-4 text-xs leading-5 text-slate-500">Use Google, Facebook or TikTok to create an account or return to an existing one. You can also use your email or phone number with a password.</p>
+              <p className="mb-4 text-xs leading-5 text-slate-500">{t('Use a connected service, or sign in with your email or phone.', 'Tumia huduma iliyounganishwa, au ingia kwa barua pepe au namba ya simu.')}</p>
 
               <div className="mb-4 flex items-center gap-3">
                 <div className="h-px flex-1 bg-slate-200" />
-                <span className="text-[10px] text-slate-400">or use email / phone</span>
+                <span className="text-[10px] text-slate-400">{t('or use email / phone', 'au tumia barua pepe / simu')}</span>
                 <div className="h-px flex-1 bg-slate-200" />
               </div>
 
@@ -537,11 +633,17 @@ export default function LoginScreen({
                 {(['email', 'phone'] as const).map(kind => <button key={kind} type="button" aria-pressed={identifierKind === kind}
                   onClick={() => { setIdentifierKind(kind); setEmail(''); setError(''); }}
                   className={`h-10 rounded-xl border text-xs font-bold ${identifierKind === kind ? 'border-orange-400 bg-orange-50 text-orange-800' : 'border-slate-200 text-slate-600'}`}>
-                  {kind === 'email' ? 'Email address' : 'Phone number'}
+                  {kind === 'email' ? t('Email address', 'Barua pepe') : t('Phone number', 'Namba ya simu')}
                 </button>)}
               </div>
 
-              {identifierKind === 'phone' && <p className="mb-3 text-xs text-slate-500">Use your country code, for example +255712345678. Phone accounts use a password.</p>}
+              {identifierKind === 'phone' && <div className="mb-3 space-y-2 text-xs text-slate-500">
+                <p>{t('Use your country code, for example +255712345678.', 'Weka msimbo wa nchi, kwa mfano +255712345678.')}</p>
+                {phoneCodeEnabled && <button type="button" className="font-bold text-blue-800 underline" disabled={loading}
+                  onClick={() => { setReturningCode(true); setCode(''); setError(''); }}>
+                  {t('Sign in with an SMS code', 'Ingia kwa msimbo wa SMS')}
+                </button>}
+              </div>}
 
               {/* A real <form> with named + identified fields so the browser's
                   password manager reliably offers to save the email/password
@@ -565,7 +667,7 @@ export default function LoginScreen({
                   </label>
                 )}
                 <label htmlFor="login-email" className="block text-[10px] font-black uppercase tracking-wide text-slate-500">
-                  {identifierKind === 'phone' ? 'Phone number' : 'Email address'}
+                  {identifierKind === 'phone' ? t('Phone number', 'Namba ya simu') : t('Email address', 'Barua pepe')}
                   <div className="relative mt-2">
                     <Mail className="absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
                     <input
@@ -582,7 +684,7 @@ export default function LoginScreen({
                   </div>
                 </label>
                 <label htmlFor="login-password" className="block text-[10px] font-black uppercase tracking-wide text-slate-500">
-                  Password
+                  {t('Password', 'Nenosiri')}
                   <div className="relative mt-2">
                     <LockKeyhole className="absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
                     <input
@@ -591,7 +693,7 @@ export default function LoginScreen({
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
-                      placeholder="At least 8 characters"
+                      placeholder={t('At least 8 characters', 'Angalau herufi au tarakimu 8')}
                       autoComplete={mode === 'create' ? 'new-password' : 'current-password'}
                       className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-11 text-sm font-semibold outline-none focus:border-[#ff7616]"
                     />
@@ -630,7 +732,7 @@ export default function LoginScreen({
                   disabled={loading}
                   className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0a1728] text-sm font-black text-white transition hover:bg-[#14253b] disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : mode === 'create' ? 'Create account and choose apps' : 'Sign in and open App Store'}
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : mode === 'create' ? t('Create account', 'Fungua akaunti') : t('Sign in to KobeOS', 'Ingia kwenye KobeOS')}
                   {!loading && <ArrowRight className="h-4 w-4" />}
                 </button>
               </form>
@@ -638,7 +740,7 @@ export default function LoginScreen({
               {mode === 'signin' && (
                 <div className="mt-2 text-center">
                   <button type="button" onClick={() => { setFpOpen((v) => !v); setFpMsg(''); }} className="text-[11px] text-slate-500 hover:text-slate-800">
-                    Forgot password?
+                    {t('Forgot password?', 'Umesahau nenosiri?')}
                   </button>
                 </div>
               )}
