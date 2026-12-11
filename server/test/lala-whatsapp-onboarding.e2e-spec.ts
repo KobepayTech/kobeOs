@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { LalaWhatsAppOnboarding } from '../src/lala/lala-whatsapp-onboarding';
 import { LalaWhatsAppConnection } from '../src/lala/lala-whatsapp-connection.entity';
 import { bootTestApp, resetDb } from './setup';
 
@@ -23,14 +24,31 @@ describe('Hotel WhatsApp self-service', () => {
     const calls: string[] = [];
     const outbound: string[] = [];
     let allowedPhone = '22222';
+    let phoneStatus = 'PENDING';
+    let refreshFails = true;
+    let currentToken = 'tenant-token-not-public';
+    const day = 24 * 60 * 60_000;
+    const defaultExpiry = Math.floor((Date.now() + 60 * day) / 1000);
+    const renewedExpiry = defaultExpiry + 1000;
+    let permitted = true;
     const mock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       expect(url).toMatch(/^https:\/\/graph.facebook.com\/v27\.0\//);
       calls.push(url);
-      if (url.includes('/oauth/access_token?')) return Response.json({ access_token: 'tenant-token-not-public' });
-      if (url.includes('/phone_numbers?')) return Response.json({ data: [{ id: allowedPhone, display_phone_number: '+255 700 111 222', status: 'PENDING' }] });
+      if (url.includes('grant_type=fb_exchange_token')) {
+        if (refreshFails) return new Response(null, { status: 400 });
+        currentToken = 'rotated-token-not-public';
+        return Response.json({ access_token: currentToken });
+      }
+      if (url.includes('/oauth/access_token?')) return Response.json({ access_token: currentToken });
+      if (url.includes('/debug_token?')) return Response.json({ data: {
+        app_id: env.LALA_WA_SIGNUP_APP_ID, is_valid: true, data_access_expires_at: 0,
+        expires_at: url.includes('rotated-token') ? renewedExpiry : defaultExpiry,
+        scopes: permitted ? ['whatsapp_business_management', 'whatsapp_business_messaging'] : ['whatsapp_business_messaging'],
+      } });
+      if (url.includes('/phone_numbers?')) return Response.json({ data: [{ id: allowedPhone, display_phone_number: '+255 700 111 222', status: phoneStatus }] });
       if (url.endsWith('/messages')) {
-        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer tenant-token-not-public');
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${currentToken}`);
         outbound.push(String(init?.body));
       }
       return Response.json({ success: true });
@@ -80,8 +98,16 @@ describe('Hotel WhatsApp self-service', () => {
       expect(calls.some(url => url.endsWith('/register'))).toBe(false);
       allowedPhone = '22222';
 
+      permitted = false;
+      await request(http()).post(`${route(hotel)}/connect`).set(owner).send(code).expect(400);
+      expect(calls.some(url => url.endsWith('/register'))).toBe(false);
+      permitted = true;
       const result = await request(http()).post(`${route(hotel)}/connect`).set(owner).send(code).expect(201);
-      expect(result.body).toEqual({ active: true, displayPhone: '+255 700 111 222' });
+      expect(result.body).toEqual({
+        active: true, displayPhone: '+255 700 111 222', credentialStatus: 'valid',
+        expiresAt: new Date(defaultExpiry * 1000).toISOString(),
+      });
+      expect(s.body.expiresAt).toBeGreaterThan(Date.now());
       expect(calls.filter(url => url.endsWith('/register'))).toHaveLength(1);
       expect(calls.filter(url => url.endsWith('/subscribed_apps'))).toHaveLength(1);
       const [saved] = await app.get(DataSource).getRepository(LalaWhatsAppConnection)
@@ -98,10 +124,39 @@ describe('Hotel WhatsApp self-service', () => {
       expect(outbound).toHaveLength(1);
       expect(outbound[0]).toContain(roomId);
       expect(outbound[0]).not.toContain('Private Suite');
+      const repo = app.get(DataSource).getRepository(LalaWhatsAppConnection);
+      const expiring = new Date(Date.now() + 2 * day);
+      await repo.update(saved.id, { credentialExpiresAt: expiring });
+      expect((await request(http()).get(route(hotel)).set(owner).expect(200)).body.connection.credentialStatus).toBe('expiring');
+      await app.get(LalaWhatsAppOnboarding).renewCreds();
+      expect((await repo.findOneByOrFail({ id: saved.id })).credentialExpiresAt).toEqual(expiring);
+      refreshFails = false;
+      await app.get(LalaWhatsAppOnboarding).renewCreds();
+      expect(calls.filter(url => url.includes('grant_type=fb_exchange_token'))).toHaveLength(1);
+      await repo.update(saved.id, { credentialRefreshAttemptAt: new Date(Date.now() - 2 * day) });
+      await app.get(LalaWhatsAppOnboarding).renewCreds();
+      expect((await repo.findOneByOrFail({ id: saved.id })).credentialExpiresAt).toEqual(new Date(renewedExpiry * 1000));
+      await sendSearch('11111').expect(200);
+      expect(outbound).toHaveLength(2);
+      await repo.update(saved.id, { credentialExpiresAt: new Date(Date.now() - 10_000) });
+      await sendSearch('11111').expect(200);
+      expect(outbound).toHaveLength(2);
+      expect((await request(http()).get(route(hotel)).set(owner).expect(200)).body.connection.credentialStatus).toBe('reconnect');
+
       await request(http()).patch(route(hotel)).set(other).send({ active: false }).expect(404);
       await request(http()).patch(route(hotel)).set(owner).send({ active: false }).expect(200);
+      await request(http()).patch(route(hotel)).set(owner).send({ active: true }).expect(400);
+      phoneStatus = 'CONNECTED';
+      const refreshed = await request(http()).post(`${route(hotel)}/session`).set(owner).expect(201);
+      const restored = await request(http()).post(`${route(hotel)}/connect`).set(owner)
+        .send({ ...code, code: 'mock-second-one-time-approval', session: refreshed.body.session }).expect(201);
+      expect(restored.body).toMatchObject({ active: false, credentialStatus: 'valid' });
+      expect(calls.filter(url => url.endsWith('/register'))).toHaveLength(1);
       await sendSearch('11111').expect(200);
-      expect(outbound).toHaveLength(1);
+      expect(outbound).toHaveLength(2);
+      await request(http()).patch(route(hotel)).set(owner).send({ active: true }).expect(200);
+      await sendSearch('11111').expect(200);
+      expect(outbound).toHaveLength(3);
     } finally {
       mock.mockRestore();
       for (const [key, value] of Object.entries(before)) {

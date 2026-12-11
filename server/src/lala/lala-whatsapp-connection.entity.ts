@@ -12,4 +12,6 @@ export class LalaWhatsAppConnection extends BaseEntity {
   @Column() displayPhone!: string;
   @Column('text', { select: false }) credential!: string;
   @Column() active!: boolean;
+  @Column('timestamptz', { nullable: true }) credentialExpiresAt!: Date | null;
+  @Column('timestamptz', { nullable: true }) credentialRefreshAttemptAt!: Date | null;
 }

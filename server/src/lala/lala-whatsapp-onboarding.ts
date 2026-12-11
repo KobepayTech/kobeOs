@@ -2,6 +2,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException,
   Param, ParseUUIDPipe, Patch, Post, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { IsBoolean, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
@@ -14,6 +15,9 @@ import { LalaWhatsAppConnection } from './lala-whatsapp-connection.entity';
 const numeric = /^\d{4,32}$/;
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const sessionLifetimeMs = 10 * 60_000;
+const dayMs = 24 * 60 * 60_000;
+const renewWindowMs = 14 * dayMs;
+const tokenScopes = ['whatsapp_business_management', 'whatsapp_business_messaging'] as const;
 
 class ConnectWhatsAppDto {
   @IsString() @MinLength(10) @MaxLength(2048) code!: string;
@@ -57,7 +61,12 @@ export class LalaWhatsAppOnboarding {
   }
 
   private view(row: LalaWhatsAppConnection | null) {
-    return row ? { active: row.active, displayPhone: row.displayPhone } : null;
+    if (!row) return null;
+    const left = (row.credentialExpiresAt?.getTime() ?? 0) - Date.now();
+    return {
+      active: row.active, displayPhone: row.displayPhone, expiresAt: row.credentialExpiresAt,
+      credentialStatus: left <= 0 ? 'reconnect' : left <= renewWindowMs ? 'expiring' : 'valid',
+    };
   }
 
   private seal(hotelId: string, phoneId: string, value: string, key: Buffer) {
@@ -92,8 +101,9 @@ export class LalaWhatsAppOnboarding {
   async start(ownerId: string, hotelId: string) {
     await this.hotel(ownerId, hotelId);
     const config = await this.requireConfig();
-    const payload = `${Date.now() + sessionLifetimeMs}.${randomBytes(24).toString('hex')}`;
-    return { session: `${payload}.${this.signature(payload, ownerId, hotelId, config.quoteSecret)}` };
+    const expiresAt = Date.now() + sessionLifetimeMs;
+    const payload = `${expiresAt}.${randomBytes(24).toString('hex')}`;
+    return { session: `${payload}.${this.signature(payload, ownerId, hotelId, config.quoteSecret)}`, expiresAt };
   }
 
   private validateSession(session: string, ownerId: string, hotelId: string, secret: string) {
@@ -115,6 +125,78 @@ export class LalaWhatsAppOnboarding {
     } catch {
       // The OAuth URL and provider response can contain account credentials.
       throw new BadRequestException('Meta could not finish setup. Verify this number and your account permissions, then try again.');
+    }
+  }
+
+  private async credentialExpiry(config: Awaited<ReturnType<LalaWhatsAppOnboarding['requireConfig']>>, token: string) {
+    const params = new URLSearchParams({ input_token: token });
+    const { data } = await this.graph<{ data?: {
+      app_id?: string; is_valid?: boolean; expires_at?: number; data_access_expires_at?: number; scopes?: string[];
+    } }>(config.version, `debug_token?${params}`, {
+      headers: { Authorization: `Bearer ${config.appId}|${config.appSecret}` },
+    });
+    const expires = data?.expires_at;
+    if (!data?.is_valid || data.app_id !== config.appId || !tokenScopes.every(scope => data.scopes?.includes(scope)) ||
+        typeof expires !== 'number' || !Number.isSafeInteger(expires) || expires * 1000 <= Date.now()) {
+      throw new BadRequestException('Meta did not grant verifiable WhatsApp access. Reconnect with both requested permissions.');
+    }
+    const dataExpires = data.data_access_expires_at;
+    const effective = typeof dataExpires === 'number' && Number.isSafeInteger(dataExpires) && dataExpires > 0
+      ? Math.min(expires, dataExpires) : expires;
+    if (effective * 1000 <= Date.now() || !Number.isFinite(new Date(effective * 1000).getTime())) {
+      throw new BadRequestException('Meta access has already expired. Reconnect WhatsApp.');
+    }
+    return new Date(effective * 1000);
+  }
+
+  @Cron('23 * * * *', { name: 'lala-whatsapp-renewal', waitForCompletion: true })
+  async renewCreds() {
+    const config = await this.config();
+    if (!config) return;
+    const now = new Date();
+    const remaining = new Date(now.getTime() + renewWindowMs);
+    const cutoff = new Date(now.getTime() - dayMs);
+    const nearExpiry = 'connection.credentialExpiresAt > :now AND connection.credentialExpiresAt <= :remaining';
+    const notTried = '(connection.credentialRefreshAttemptAt IS NULL OR connection.credentialRefreshAttemptAt < :cutoff)';
+    const params = { now, remaining, cutoff };
+    const candidates = await this.ds.getRepository(LalaWhatsAppConnection).createQueryBuilder('connection')
+      .innerJoin(HotelTenant, 'hotel', 'hotel.id = connection.hotelId AND hotel.ownerId = connection.ownerId')
+      .where(nearExpiry, params).andWhere(notTried, params)
+      .orderBy('connection.credentialExpiresAt', 'ASC').limit(12).getMany();
+    for (const candidate of candidates) {
+      await this.ds.transaction(async tx => {
+        const [{ locked }] = await tx.query(
+          'SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked', [`lala-hotel:${candidate.hotelId}`],
+        );
+        if (!locked) return;
+        const repo = tx.getRepository(LalaWhatsAppConnection);
+        const row = await repo.createQueryBuilder('connection').addSelect('connection.credential')
+          .innerJoin(HotelTenant, 'hotel', 'hotel.id = connection.hotelId AND hotel.ownerId = connection.ownerId')
+          .where('connection.id = :id', { id: candidate.id })
+          .andWhere(nearExpiry, params).andWhere(notTried, params).getOne();
+        if (!row) return;
+        const change: Partial<LalaWhatsAppConnection> = { credentialRefreshAttemptAt: new Date() };
+        try {
+          const original = this.open(row, config.key);
+          const exchange = new URLSearchParams({
+            grant_type: 'fb_exchange_token', fb_exchange_token: original, client_id: config.appId,
+            client_secret: config.appSecret, set_token_expires_in_60_days: 'true',
+          });
+          const { access_token: token } = await this.graph<{ access_token?: string }>(
+            config.version, `oauth/access_token?${exchange}`,
+          );
+          if (token) {
+            const deadline = await this.credentialExpiry(config, token);
+            if (deadline.getTime() > (row.credentialExpiresAt?.getTime() ?? 0)) {
+              change.credential = this.seal(row.hotelId, row.phoneId, token, config.key);
+              change.credentialExpiresAt = deadline;
+            }
+          }
+        } catch {
+          // Keep the old token until it expires; dashboard shows renewal is due.
+        }
+        await repo.update({ id: row.id }, change);
+      });
     }
   }
 
@@ -141,6 +223,7 @@ export class LalaWhatsAppOnboarding {
       const params = new URLSearchParams({ client_id: config.appId, client_secret: config.appSecret, code: input.code });
       const token = (await this.graph<{ access_token?: string }>(config.version, `oauth/access_token?${params}`)).access_token;
       if (!token) throw new BadRequestException('Meta did not grant the app access to this number.');
+      const credentialExpiresAt = await this.credentialExpiry(config, token);
       const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
       const phones = await this.graph<{ data?: Array<{ id: string; display_phone_number?: string; status?: string }> }>(
         config.version, `${input.wabaId}/phone_numbers?fields=id,display_phone_number,status&limit=100`, { headers },
@@ -162,7 +245,8 @@ export class LalaWhatsAppOnboarding {
       if (!subscribed.success) throw new BadRequestException('Meta did not connect WhatsApp messages to Lala.');
       const row = await repo.save(repo.create({
         ...byHotel, ownerId, hotelId, wabaId: input.wabaId, phoneId: input.phoneId,
-        displayPhone: match.display_phone_number, active: true,
+        displayPhone: match.display_phone_number, active: byHotel?.active ?? true,
+        credentialExpiresAt, credentialRefreshAttemptAt: null,
         credential: this.seal(hotelId, input.phoneId, token, config.key),
       }));
       return this.view(row);
@@ -171,12 +255,18 @@ export class LalaWhatsAppOnboarding {
 
   async change(ownerId: string, hotelId: string, active: boolean) {
     await this.hotel(ownerId, hotelId);
-    const repo = this.ds.getRepository(LalaWhatsAppConnection);
-    const row = await repo.findOneBy({ hotelId, ownerId });
-    if (!row) throw new NotFoundException('No WhatsApp bot is connected.');
     if (active) await this.requireConfig();
-    await repo.update({ id: row.id, ownerId, hotelId }, { active });
-    return this.view({ ...row, active });
+    return this.ds.transaction(async tx => {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lala-hotel:${hotelId}`]);
+      const repo = tx.getRepository(LalaWhatsAppConnection);
+      const row = await repo.findOneBy({ hotelId, ownerId });
+      if (!row) throw new NotFoundException('No WhatsApp bot is connected.');
+      if (active && this.view(row)?.credentialStatus === 'reconnect') {
+        throw new BadRequestException('Reconnect WhatsApp before resuming the bot.');
+      }
+      await repo.update({ id: row.id, ownerId, hotelId }, { active });
+      return this.view({ ...row, active });
+    });
   }
 
   async route(wabaId: string, phoneId: string, key: Buffer) {
@@ -185,6 +275,7 @@ export class LalaWhatsAppOnboarding {
       .addSelect('connection.credential')
       .innerJoin(HotelTenant, 'hotel', 'hotel.id = connection.hotelId AND hotel.ownerId = connection.ownerId')
       .where('connection.wabaId = :wabaId AND connection.phoneId = :phoneId AND connection.active = true', { wabaId, phoneId })
+      .andWhere('connection.credentialExpiresAt > :now', { now: new Date() })
       .getOne();
     return row ? { hotelId: row.hotelId, access: this.open(row, key) } : null;
   }

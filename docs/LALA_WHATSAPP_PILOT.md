@@ -83,3 +83,22 @@ auth with the same owner ID as the synced HotelOS property.
 Paused bots don't respond or accept bookings; pausing does not remove
 existing reservations. Automatic setup does not create a credit line,
 alter an existing staffed number or make a payment.
+
+If the Meta window closes or is blocked, the owner can stop setup and retry
+from the same hotel. A retry gets a fresh Lala session; no authorization code
+is stored in the browser. It cannot claim another hotel's number.
+
+For Meta's 60-day Embedded Signup configuration, Lala reads the real expiry
+from the Graph token debug endpoint. The primary API attempts renewal within
+14 days of expiry, at most once per hotel per day. A rejected refresh keeps
+the current credential until its deadline. Owners see the expiry in the
+dashboard and can reconnect without unpausing a paused bot. Expired or
+unverified credentials cannot answer or create reservations. On any prelaunch
+database that already has a connection, reconnect it once to verify expiry.
+
+Before enabling self-service, use a fresh staging owner account, an isolated
+property and a controlled Meta test number. Close and restart the signup once,
+then authorize it, receive one test reply and confirm exactly one test
+reservation. Verify real Meta token introspection and renewal on a valid
+near-expiry test credential before relying on unattended renewal. Do not use a
+customer number, payment or production reservation for this check.
