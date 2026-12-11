@@ -126,8 +126,10 @@ export class LalaService {
   private async availableRoomIds(hotelId: string, checkIn?: string, checkOut?: string) {
     const rooms = await this.rooms.find({ where: { hotelId, status: In(['available', 'reserved']) } });
     if (!checkIn || !checkOut) return rooms.filter((r) => r.status === 'available');
+    // Older HotelOS reservations can have a null hotelId. The room's hotel is authoritative.
     const conflicts = await this.bookings.createQueryBuilder('b').select('b.roomId', 'roomId')
-      .where('b.hotelId = :hotelId', { hotelId }).andWhere("b.status IN ('PENDING','CONFIRMED','CHECKED_IN')")
+      .innerJoin(HotelRoom, 'listedRoom', 'listedRoom.id = b.roomId AND listedRoom.ownerId = b.ownerId')
+      .where('listedRoom.hotelId = :hotelId', { hotelId }).andWhere("b.status IN ('PENDING','CONFIRMED','CHECKED_IN')")
       .andWhere('b.checkIn < :checkOut', { checkOut }).andWhere('b.checkOut > :checkIn', { checkIn }).getRawMany<{ roomId: string }>();
     const blocked = new Set(conflicts.map((c) => c.roomId));
     return rooms.filter((r) => !blocked.has(r.id) && r.status !== 'maintenance');

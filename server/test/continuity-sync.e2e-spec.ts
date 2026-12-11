@@ -674,4 +674,43 @@ describe('Continuity sync across two databases (e2e)', () => {
       expect(res.body.acknowledged).toBe(0);
     });
   });
+  it('shows a conflicted pending request as cancelled after the remote front desk reconnects', async () => {
+    const me = await register(origin, 'sync-lala-conflict@e2e.test');
+    const { hotelId, roomId } = await hotelWithRoom(me.token, 'desk-conflict');
+    await request(origin.getHttpServer()).patch(`/api/lala/hotels/${hotelId}/profile`).set(auth(me.token))
+      .send({ policies: { allowCloudRequests: true } }).expect(200);
+    // No allotment: the cloud may accept a request but cannot promise the room.
+    await originSync.runOnce(transport);
+    const phone = '+255700000096';
+    const passport = await request(cloud.getHttpServer()).post('/api/lala-public/passports')
+      .send({ phone, phoneToken: await verifiedLalaPhone(cloud, phone), name: 'Cloud Fixture Guest' }).expect(201);
+    const passportToken = passport.body.passport.qrToken as string;
+    const stay = { hotelId, roomId, guests: 2, checkIn: '2032-09-12', checkOut: '2032-09-14' };
+    const local = await request(origin.getHttpServer()).post('/api/hotel/front-desk/reservations').set(auth(me.token))
+      .send({ ...stay, guestName: 'Desk Fixture Guest', guestPhone: '+255700000097', guestCount: 2 }).expect(201);
+    process.env.LALA_CLOUD_BOOKING_ENABLED = 'true';
+    try {
+      const search = await request(cloud.getHttpServer()).get('/api/lala-public/search').query(stay).expect(200);
+      expect(search.body[0]?.availableRooms[0]).toMatchObject({ id: roomId, bookingMode: 'request' });
+      const result = await request(cloud.getHttpServer()).post('/api/lala-public/bookings').send({ ...stay, passportToken }).expect(201);
+      const cloudBooking = result.body.booking;
+      expect(cloudBooking.status).toBe('PENDING');
+      const retry = await request(cloud.getHttpServer()).post('/api/lala-public/bookings').send({ ...stay, passportToken }).expect(201);
+      expect(retry.body.booking.id).toBe(cloudBooking.id);
+      expect((await request(cloud.getHttpServer()).get(`/api/lala-public/passports/${passportToken}`).expect(200)).body.activeBookings)
+        .toEqual([expect.objectContaining({ id: cloudBooking.id, status: 'PENDING' })]);
+
+      expect(await originSync.runOnce(transport)).toMatchObject({ absorbed: 1, failed: 0 });
+      expect(await originSync.runOnce(transport)).toMatchObject({ absorbed: 0, failed: 0 });
+      const desk = await originDs.getRepository(HotelBooking).find({ where: { roomId } });
+      expect(desk).toHaveLength(2);
+      expect(desk.find(row => row.id === local.body.booking.id)?.status).toBe('CONFIRMED');
+      expect(desk.find(row => row.cloudOriginId === cloudBooking.id)?.status).toBe('CANCELLED');
+      const trips = await request(cloud.getHttpServer()).get(`/api/lala-public/passports/${passportToken}`).expect(200);
+      expect(trips.body.activeBookings).toEqual([expect.objectContaining({ id: cloudBooking.id, status: 'CANCELLED' })]);
+    } finally {
+      delete process.env.LALA_CLOUD_BOOKING_ENABLED;
+    }
+  });
+
 });
