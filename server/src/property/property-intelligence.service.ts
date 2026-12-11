@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { createHash, randomBytes } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
@@ -260,17 +260,70 @@ export class PropertyIntelligenceService {
     });
   }
 
+  private reminderKey(chargeId: string) {
+    return `reminder:${chargeId}:${new Date().toISOString().slice(0, 10)}`;
+  }
+
+  async reminderPreview(uid: string, chargeId: string) {
+    const charge = await this.owned(this.ds.manager, RentCharge, uid, chargeId);
+    const [tenant, unit] = await Promise.all([
+      this.owned(this.ds.manager, Tenant, uid, charge.tenantId),
+      this.owned(this.ds.manager, PropertyUnit, uid, charge.unitId),
+    ]);
+    const days = new Date(charge.dueDate).toISOString().slice(0, 10);
+    const latest = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    if (charge.status === 'waived' || charge.status === 'paid' || Number(charge.amount) <= Number(charge.amountPaid) || days > latest) {
+      throw new BadRequestException('Choose an unpaid invoice due within seven days or overdue.');
+    }
+    const phone = BeemService.normalizePhone(tenant.phone);
+    if (!phone || !/^[1-9]\d{9,14}$/.test(phone)) throw new BadRequestException('This tenant has no valid SMS number.');
+    const property = await this.owned(this.ds.manager, Property, uid, unit.propertyId);
+    const message = `Rent reminder: ${unit.currency} ${rounded(Number(charge.amount) - Number(charge.amountPaid))} due ${days} (period ${charge.period}). If already paid, please contact your property manager.`;
+    const key = this.reminderKey(chargeId);
+    const previous = await this.ds.getRepository(PropertyOperation).findOneBy({ ownerId: uid, key });
+    return {
+      chargeId, tenantName: tenant.name, phone: `+${phone}`, propertyName: property.name, dueDate: days, message,
+      fingerprint: hash(JSON.stringify([uid, key, tenant.id, phone, message])),
+      providerConfigured: this.sms.isConfigured(),
+      alreadyAttempted: !!previous,
+    };
+  }
+
+  async sendReviewedReminder(uid: string, chargeId: string, fingerprint: string, approved: boolean) {
+    if (!approved) throw new BadRequestException('Approve this reminder before sending.');
+    const preview = await this.reminderPreview(uid, chargeId);
+    if (preview.fingerprint !== fingerprint) throw new ConflictException('The number or invoice changed. Review the reminder again.');
+    if (!preview.providerConfigured) throw new BadRequestException('SMS provider is not configured.');
+    return { chargeId, status: await this.attemptReminder(uid, chargeId, preview.phone, preview.message, true) };
+  }
+
+  private async attemptReminder(uid: string, chargeId: string, phone: string, message: string, requireReceipt = false) {
+    const key = this.reminderKey(chargeId);
+    const repo = this.ds.getRepository(PropertyOperation);
+    const inserted = await repo.createQueryBuilder().insert()
+      .values({ ownerId: uid, key, kind: 'reminder', status: 'pending' }).orIgnore().returning('id').execute();
+    if (!inserted.raw.length) return 'already_attempted';
+    const result = await this.sms.sendSms(phone, message, AbortSignal.timeout(15000))
+      .catch(() => ({ ok: false, externalId: undefined }));
+    const accepted = result.ok && (!requireReceipt || !!result.externalId);
+    await repo.update({ ownerId: uid, key }, {
+      status: accepted ? 'completed' : 'failed',
+      result: { providerAccepted: accepted, ...(result.externalId ? { providerReference: result.externalId } : {}) },
+    });
+    return accepted ? 'accepted' : 'failed';
+  }
+
   async reminders(uid: string, approved: boolean) {
     if (!approved) throw new BadRequestException('Approve reminders before sending');
     if (!this.sms.isConfigured()) throw new BadRequestException('SMS provider is not configured');
-    const data = await this.insights.snapshot(uid); const results: Array<{ chargeId: string; status: string }> = [];
+    const data = await this.insights.snapshot(uid);
+    const results: Array<{ chargeId: string; status: string }> = [];
     for (const c of data.charges.filter(c => c.status !== 'waived' && Number(c.amount) > Number(c.amountPaid) && new Date(c.dueDate) < new Date())) {
-      const tenant = data.tenants.find(t => t.id === c.tenantId); if (!tenant) continue;
-      const key = `reminder:${c.id}:${new Date().toISOString().slice(0, 10)}`; const repo = this.ds.getRepository(PropertyOperation);
-      const inserted = await repo.createQueryBuilder().insert().values({ ownerId: uid, key, kind: 'reminder', status: 'pending' }).orIgnore().returning('id').execute(); if (!inserted.raw.length) continue;
-      const currency = data.units.find(u => u.id === c.unitId)!.currency;
-      const result = await this.sms.sendSms(tenant.phone, `Rent reminder: ${currency} ${rounded(Number(c.amount) - Number(c.amountPaid))} outstanding for ${c.period}. Please contact your property manager if already paid.`).catch(() => ({ ok: false }));
-      await repo.update({ ownerId: uid, key }, { status: result.ok ? 'completed' : 'failed', result: { providerAccepted: result.ok } }); results.push({ chargeId: c.id, status: result.ok ? 'accepted' : 'failed' });
+      const tenant = data.tenants.find(t => t.id === c.tenantId);
+      const unit = data.units.find(u => u.id === c.unitId);
+      if (!tenant || !unit) continue;
+      const status = await this.attemptReminder(uid, c.id, tenant.phone, `Rent reminder: ${unit.currency} ${rounded(Number(c.amount) - Number(c.amountPaid))} outstanding for ${c.period}. Please contact your property manager if already paid.`);
+      if (status !== 'already_attempted') results.push({ chargeId: c.id, status });
     }
     return { results };
   }

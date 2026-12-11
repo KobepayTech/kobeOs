@@ -8,6 +8,7 @@ interface Overview {
   financials: Finance[]; occupancy: { total: number; occupied: number }; discrepancies: Array<{ kind: string; id: string; message: string }>;
   forecast: Array<{ period: string; scheduledRent: Record<string, number> }>; assumptions: string[]; autoInvoice: boolean; autoReminders: boolean; autoMaintenance: boolean;
 }
+type Reminder = { chargeId: string; tenantName: string; phone: string; propertyName: string; message: string; fingerprint: string; providerConfigured: boolean; alreadyAttempted: boolean };
 type Field = { key: string; label: string; type?: string; options?: Array<[string, string]> };
 type FormSpec = { kind: string; label: string; fields: Field[] };
 const input = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
@@ -26,13 +27,14 @@ export default function PropertyIntelligence({ propertyId, onChanged }: { proper
   const [question, setQuestion] = useState(''); const [answer, setAnswer] = useState('');
   const [documentName, setDocumentName] = useState(''); const [documentId, setDocumentId] = useState(''); const [documentText, setDocumentText] = useState(''); const [documents, setDocuments] = useState<Row[]>([]);
   const [portalLink, setPortalLink] = useState(''); const [selectedTenant, setSelectedTenant] = useState('');
+  const [chargeId, setChargeId] = useState(''); const [reminder, setReminder] = useState<Reminder | null>(null);
   const [inspectionItems, setInspectionItems] = useState([{ area: '', condition: 'good', note: '', photoUrl: '' }]);
   const load = useCallback(async () => {
     const q = new URLSearchParams({ period }); if (propertyId) q.set('propertyId', propertyId);
     try { const [next, docs] = await Promise.all([api<Overview>(`/property/intelligence/overview?${q}`, { offlineFallback: false }), api<Row[]>('/property/documents', { offlineFallback: false })]); setData(next); setDocuments(docs); }
     catch (e) { setError((e as Error).message); }
   }, [propertyId, period]);
-  useEffect(() => { setData(null); setForm(null); setError(''); void load(); }, [load]);
+  useEffect(() => { setData(null); setForm(null); setChargeId(''); setReminder(null); setError(''); void load(); }, [load]);
   const run = async (task: () => Promise<void>) => { setBusy(true); setError(''); setMessage(''); try { await task(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const options = useCallback((rows: Row[] | undefined, label: string): Array<[string, string]> => (rows || []).map(r => [r.id, val(r, label) || r.id.slice(0, 8)]), []);
   const specs = useMemo<FormSpec[]>(() => {
@@ -94,6 +96,36 @@ export default function PropertyIntelligence({ propertyId, onChanged }: { proper
       {section === 'utilities' && <>{actionButtons(['utility','utility-paid'])}{table(data.utilityBills,[['kind','Utility'],['period','Month'],['amount','Amount'],['currency','Currency'],['status','Status']])}</>}
       {section === 'inspections' && <>{actionButtons(['inspection'])}{data.inspections.map(i => <article key={i.id} className="rounded-xl border p-3"><b>{val(i,'kind')} · {val(i,'inspectedAt')}</b><p className="text-sm">Unit {data.units.find(u => u.id === i.unitId)?.unitNumber as string}</p>{(i.items as Array<{area:string;condition:string;note:string;photoUrl?:string}>).map((item,n) => <p className="text-sm" key={n}>{item.area}: {item.condition} — {item.note} {item.photoUrl && <a className="text-blue-700 underline" href={item.photoUrl} target="_blank" rel="noreferrer">Photo</a>}</p>)}</article>)}</>}
       {section === 'deposits' && <>{actionButtons(['deposit','renew'])}<p className="text-sm text-slate-600">These record receipts, deductions and refunds already approved by the landlord. Refund recording does not send money. Deposit balances remain attached to the original lease at renewal.</p>{table(data.deposits,[['kind','Movement'],['amount','Amount'],['currency','Currency'],['reference','Reference'],['reason','Reason']])}</>}
+      {section === 'tenants' && <article className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <h3 className="font-bold">Rent SMS reminders</h3>
+        <p className="text-sm text-slate-600">Choose one unpaid invoice due within seven days or overdue. Review the number and message before sending.</p>
+        <label className="block text-sm">Rent invoice
+          <select className={input} value={chargeId} disabled={busy} onChange={e => { setChargeId(e.target.value); setReminder(null); }}>
+            <option value="">Select invoice</option>
+            {data.charges.filter(c => c.status !== 'waived' && c.status !== 'paid' && Number(c.amount) > Number(c.amountPaid)
+              && new Date(val(c, 'dueDate')).getTime() <= Date.now() + 7 * 86400000).map(c =>
+              <option key={c.id} value={c.id}>{val(data.tenants.find(t => t.id === c.tenantId) ?? c, 'name') || 'Tenant'} · {val(c, 'period')} · {val(c, 'dueDate').slice(0, 10)}</option>)}
+          </select>
+        </label>
+        <button type="button" className={button} disabled={!chargeId || busy} onClick={() => void run(async () => {
+          setReminder(await api<Reminder>(`/property/intelligence/reminders/${chargeId}/preview`, { offlineFallback: false }));
+        })}>Review SMS</button>
+        {reminder && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
+          <p><b>To:</b> {reminder.tenantName} · {reminder.phone} · {reminder.propertyName}</p>
+          <p>{reminder.message}</p>
+          {!reminder.providerConfigured && <p>Connect the SMS provider before sending.</p>}
+          {reminder.alreadyAttempted && <p>A reminder was already attempted for this invoice today.</p>}
+          <button type="button" className={button} disabled={busy || !reminder.providerConfigured || reminder.alreadyAttempted} onClick={() => void run(async () => {
+            const result = await api<{status:string}>(`/property/intelligence/reminders/${reminder.chargeId}/send`, {
+              method: 'POST', offlineFallback: false, body: JSON.stringify({ approved: true, fingerprint: reminder.fingerprint }),
+            });
+            setReminder(null);
+            if (result.status === 'accepted') setMessage('SMS accepted by the provider. Delivery to the phone is not yet confirmed.');
+            else if (result.status === 'already_attempted') setMessage('No second SMS was sent. This invoice was already attempted today.');
+            else setError('The provider did not confirm acceptance. Check the SMS provider dashboard before retrying.');
+          })}>Approve and send SMS</button>
+        </div>}
+      </article>}
       {section === 'tenants' && <><label className="flex gap-2 text-sm"><input type="checkbox" checked={data.autoReminders} disabled={busy} onChange={e => void run(async () => { await api('/property/intelligence/actions',{method:'POST',offlineFallback:false,body:JSON.stringify({kind:'automation',payload:{feature:'autoReminders',enabled:e.target.checked},requestKey:crypto.randomUUID(),approved:true})});await load(); })} />Authorize daily SMS reminders for overdue invoices in this portfolio</label><h3 className="font-bold">Private tenant access</h3><p className="text-sm">A link lasts 30 days. Creating another revokes the previous link. Share it privately with the selected tenant.</p><select className={input} value={selectedTenant} onChange={e => { setSelectedTenant(e.target.value); setPortalLink(''); }}><option value="">Select tenant</option>{data.tenants.map(t => <option key={t.id} value={t.id}>{val(t,'name')}</option>)}</select><div className="flex flex-wrap gap-2"><button className={button} disabled={!selectedTenant || busy} onClick={() => void run(async () => { const r = await api<{path:string}>(`/property/intelligence/tenants/${selectedTenant}/access`,{method:'POST',offlineFallback:false}); setPortalLink(`${location.origin}${r.path}`); })}>Create private link</button><button className={button} disabled={!selectedTenant || busy} onClick={() => void run(async () => { await api(`/property/intelligence/tenants/${selectedTenant}/access`,{method:'DELETE',offlineFallback:false}); setPortalLink(''); setMessage('Access revoked.'); })}>Revoke access</button><button className={button} disabled={busy} onClick={() => { if (window.confirm('Send one SMS reminder today for each overdue invoice in your portfolio?')) void run(async () => { const r = await api<{results:Array<{status:string}>}>('/property/intelligence/reminders',{method:'POST',offlineFallback:false,body:JSON.stringify({approved:true})}); setMessage(`${r.results.filter(x => x.status === 'accepted').length} reminders accepted by SMS provider; ${r.results.filter(x => x.status === 'failed').length} failed.`); }); }}>Approve overdue reminders</button></div>{portalLink && <input aria-label="Private tenant link" className={input} readOnly value={portalLink} onFocus={e => e.target.select()} />}{actionButtons(['renew'])}</>}
       {section === 'ai' && <><h3 className="font-bold">Ask the Property Manager</h3><p className="text-sm text-slate-600">Answers use current records for the selected property and month. Suggestions never authorize financial or legal actions.</p><textarea className={input} value={question} onChange={e => setQuestion(e.target.value)} placeholder="What explains this month's rental performance?" /><button className={button} disabled={busy || !question.trim()} onClick={() => void run(async () => { const r = await api<{answer:string;facts:unknown}>('/property/intelligence/query',{method:'POST',offlineFallback:false,body:JSON.stringify({question,period,propertyId:propertyId || undefined})}); setAnswer(`${r.answer}\n\n${JSON.stringify(r.facts,null,2)}`); })}>Ask using live records</button><h3 className="font-bold">Review lease or payment document</h3><div className="flex gap-2"><input className={input} placeholder="Name a new lease or payment document" value={documentName} onChange={e => setDocumentName(e.target.value)} /><button className={button} disabled={busy || !documentName.trim()} onClick={() => void run(async()=>{const row=await api<Row>('/property/documents',{method:'POST',offlineFallback:false,body:JSON.stringify({name:documentName,type:'other',propertyId:propertyId || undefined,notes:'Document transcript analyzed in Property Intelligence'})});setDocumentId(row.id);setDocuments([...documents,row]);setDocumentName('');})}>Save document</button></div><select className={input} value={documentId} onChange={e => setDocumentId(e.target.value)}><option value="">Select saved property document</option>{documents.map(d => <option value={d.id} key={d.id}>{val(d,'name')}</option>)}</select><label className="block text-sm">Extract text from a document image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => { const file=e.target.files?.[0]; if(!file)return; void run(async()=>{ if(file.size>12*1024*1024)throw new Error('Choose an image under 12 MB.');const image=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('Could not read image'));reader.readAsDataURL(file);});const result=await api<{text:string}>('/ocr/extract-base64',{method:'POST',offlineFallback:false,body:JSON.stringify({image,lang:'eng+swa'})});setDocumentText(result.text);}); }} /></label><textarea className={input} rows={5} value={documentText} onChange={e => setDocumentText(e.target.value)} placeholder="Paste the document text or OCR transcript to review. This does not verify payment or amend a lease." /><button className={button} disabled={busy || !documentId || documentText.length < 20} onClick={() => void run(async () => { const r = await api<{result:{answer:string}}>('/property/intelligence/documents/analyze',{method:'POST',offlineFallback:false,body:JSON.stringify({documentId,text:documentText})}); setAnswer(r.result.answer); })}>Analyze for review</button>{answer && <pre className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm">{answer}</pre>}</>}
     </>}

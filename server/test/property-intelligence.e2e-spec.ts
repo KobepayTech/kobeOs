@@ -1,3 +1,5 @@
+import { BeemService } from '../src/notifications/beem.service';
+import { RentCharge, Tenant } from '../src/property/property.entity';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
@@ -36,6 +38,40 @@ describe('Property intelligence on migrated schema', () => {
     expect((await post('property/intelligence/invoices',{period:'2026-01'})).body.created).toBe(0);
     expect((await post('property/intelligence/invoices',{period:'2027-01'})).body.created).toBe(0);
     const r=await request(http).get('/api/property/intelligence/overview?period=2026-01').set(auth());expect(r.body.financials[0]).toMatchObject({billed:1200000,earnedRent:100000});
+  });
+  it('previews and sends one approved rent SMS once without crossing owners', async () => {
+    const db = app.get(DataSource);
+    const generated = await post('property/intelligence/invoices', { period: '2026-01' });
+    const chargeId = generated.body.charges[0].id;
+    const charges = db.getRepository(RentCharge);
+    await charges.update(chargeId, { dueDate: new Date(Date.now() + 86400000), amountPaid: 30000, status: 'partial' });
+    const beem = app.get(BeemService);
+    const configured = jest.spyOn(beem, 'isConfigured').mockReturnValue(false);
+    const sms = jest.spyOn(beem, 'sendSms').mockResolvedValue({ ok: true, externalId: 'test-provider-reference' });
+    const base = '/api/property/intelligence/reminders/' + chargeId;
+    const getPreview = () => request(http).get(base + '/preview').set(auth());
+    const send = (fingerprint: string, approved = true) => request(http).post(base + '/send').set(auth()).send({ approved, fingerprint });
+    try {
+      await request(http).get(base + '/preview').set({ Authorization: 'Bearer ' + other }).expect(404);
+      const draft = await getPreview().expect(200);
+      expect(draft.body).toMatchObject({ phone: '+255712345678', providerConfigured: false, alreadyAttempted: false });
+      expect(draft.body.message).toContain('TZS 1170000');
+      await send(draft.body.fingerprint).expect(400);
+      configured.mockReturnValue(true);
+      await send(draft.body.fingerprint, false).expect(400);
+      await db.getRepository(Tenant).update(tenantId, { phone: '0712345679' });
+      await send(draft.body.fingerprint).expect(409);
+      expect(sms).not.toHaveBeenCalled();
+      const latest = await getPreview().expect(200);
+      expect(latest.body.phone).toBe('+255712345679');
+      const outcomes = await Promise.all([send(latest.body.fingerprint).expect(201), send(latest.body.fingerprint).expect(201)]);
+      expect(outcomes.map(r => r.body.status).sort()).toEqual(['accepted', 'already_attempted']);
+      expect(sms).toHaveBeenCalledTimes(1);
+      expect(sms).toHaveBeenCalledWith(latest.body.phone, latest.body.message, expect.anything());
+      expect((await getPreview().expect(200)).body.alreadyAttempted).toBe(true);
+      await charges.update(chargeId, { status: 'paid' });
+      await getPreview().expect(400);
+    } finally { configured.mockRestore(); sms.mockRestore(); }
   });
   it('consumes a verified inbound receipt once and updates rent atomically',async()=>{
     const generated=await post('property/intelligence/invoices',{period:'2026-01'});const chargeId=generated.body.charges[0].id;
