@@ -362,6 +362,7 @@ export class PropertyPaymentOrderService {
             unitId: unit.id,
             chargeId: charge?.id ?? null,
             chargePaidAtIssue: charge ? Number(charge.amountPaid) : null,
+            chargeUpdatedAtIssue: charge?.updatedAt ?? null,
             invoiceReference: dto.invoiceReference?.trim() || charge?.period || `RENT-${Date.now()}`,
             expectedAmount: Number(dto.expectedAmount),
             paidAmount: 0,

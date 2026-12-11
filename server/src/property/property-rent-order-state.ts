@@ -11,7 +11,7 @@ const money = (amount: number) => Math.round(amount * 10000) / 10000;
 export function isStaleRentOrder(order: PropertyPaymentOrder, charge: RentCharge): boolean {
   // Null on legacy orders. The ordinary ledger balance check still applies.
   return order.chargePaidAtIssue != null && (money(Number(order.chargePaidAtIssue)) !== money(Number(charge.amountPaid)) ||
-    charge.updatedAt.getTime() > order.createdAt.getTime());
+    (order.chargeUpdatedAtIssue != null && order.chargeUpdatedAtIssue.getTime() !== charge.updatedAt.getTime()));
 }
 
 export async function currentRentOrder(tx: EntityManager, charge: RentCharge) {
@@ -37,6 +37,7 @@ export async function prepareRentOrder(tx: EntityManager, charge: RentCharge, cu
     unitId: charge.unitId,
     chargeId: charge.id,
     chargePaidAtIssue: Number(charge.amountPaid),
+    chargeUpdatedAtIssue: charge.updatedAt,
     invoiceReference: previous?.invoiceReference || charge.period,
     expectedAmount: remaining(charge),
     paidAmount: 0,

@@ -74,6 +74,9 @@ export class PropertyPaymentOrder extends OwnedEntity {
   @Column({ type: 'decimal', precision: 18, scale: 4, nullable: true })
   chargePaidAtIssue?: string | number | null;
 
+  @Column({ type: 'timestamptz', nullable: true })
+  chargeUpdatedAtIssue?: Date | null;
+
   @Column({ default: '' })
   invoiceReference!: string;
 

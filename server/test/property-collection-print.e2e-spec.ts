@@ -44,6 +44,7 @@ describe('Property print-first rent collection on real HTTP routes', () => {
     expect((await post('payment-orders/' + id + '/printed').expect(201)).body.id).toBe(id);
     const [paid,repeated] = await Promise.all([redeem(code).expect(201),redeem(code).expect(201)]);
     expect(repeated.body.receiptId).toBe(paid.body.receiptId);
+    await redeem(code,{...payment,amountReceived:70000}).expect(409);
     await redeem(code,{...payment,idempotencyKey:randomUUID()}).expect(400);
     const ledger = (await http().get('/api/property/payments').set(owner).expect(200)).body;
     expect(ledger).toHaveLength(1);
@@ -54,6 +55,15 @@ describe('Property print-first rent collection on real HTTP routes', () => {
     expect(balance).toMatchObject({status:'CREATED',expectedAmount:300000});
     expect(balance.code).not.toBe(code);
     await redeem(balance.code,{...payment,idempotencyKey:randomUUID()}).expect(400);
+
+    await post('payment-orders/redemptions/' + paid.body.receiptId + '/reverse', { reason:'Synthetic correction' }).expect(201);
+    // Even when the invoice returns to its original balance, neither old QR can collect.
+    await redeem(code,{...payment,idempotencyKey:randomUUID()}).expect(400);
+    await post('payment-orders/' + balance.id + '/printed').expect(400);
+    const corrected = (await post(path).expect(201)).body;
+    expect(corrected).toMatchObject({status:'CREATED',expectedAmount:350000});
+    expect(corrected.code).not.toBe(code);
+    expect(corrected.code).not.toBe(balance.code);
   });
   it('records one direct owner payment and invalidates the old printed code', async () => {
     const {post,invoice,tenant,unit,owner,redeem,path} = await fixture();
