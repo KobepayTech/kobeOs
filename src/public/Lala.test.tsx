@@ -102,6 +102,33 @@ describe('Lala mobile guest journeys', () => {
     expect(screen.queryByText(/Reservation .* received/)).not.toBeInTheDocument();
   });
 
+  it('refreshes a pending My Trips request on reconnect without resubmitting or hiding a stale trip', async () => {
+    localStorage.setItem('lala_passport_token_v2', 'existing-passport');
+    let state = 'PENDING';
+    let offline = false;
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation((path, ...args) => path.startsWith('/lala-public/passports/')
+      ? offline ? Promise.reject(new Error('Offline')) : Promise.resolve({
+        ...passport, activeBookings: [{ ...passport.activeBookings[0], status: state }],
+      }) : normal(path, ...args));
+    render(<Lala />);
+    fireEvent.click(screen.getByRole('button', { name: 'Trips' }));
+    expect(await screen.findByText('Request sent')).toBeVisible();
+    expect(screen.getByText('Not confirmed yet. Wait for the hotel to respond.')).toBeVisible();
+
+    offline = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh booking status' }));
+    expect(await screen.findByText(/Showing the last known information/)).toBeVisible();
+    expect(screen.getByText('Request sent')).toBeVisible();
+
+    offline = false;
+    state = 'CANCELLED';
+    fireEvent(window, new Event('online'));
+    expect(await screen.findByText('Cancelled')).toBeVisible();
+    expect(screen.queryByText('Booking confirmed')).not.toBeInTheDocument();
+    expect(api.mock.calls.some(([path]) => path === '/lala-public/bookings')).toBe(false);
+  });
+
   it('keeps hotel rewards and Lala Rewards separate in Passport', async () => {
     localStorage.setItem('lala_passport_token_v2', 'existing-passport');
     render(<Lala />);

@@ -1,5 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { DataSource } from 'typeorm';
+import { HotelBooking } from '../src/hotel/hotel.entity';
 import { verifiedLalaPhone } from './lala-identity-helper';
 import { bootTestApp, resetDb } from './setup';
 
@@ -118,6 +120,32 @@ describe('Lala auto-listing + food ordering (e2e)', () => {
     expect(passportView.status).toBe(200);
     expect(passportView.body.activeBookings).toHaveLength(1);
     expect(passportView.body.activeBookings[0].hotelName).toBe('Lala Booking Hotel');
+  });
+
+  it('does not advertise a room already booked through the HotelOS reservations API', async () => {
+    const token = await register('lala-desk-inventory@example.test');
+    const tenant = await request(http).post('/api/hotel/tenant').set(auth(token))
+      .send({ slug: 'desk-inventory', name: 'Desk Inventory Hotel', location: 'Arusha', currency: 'TZS' }).expect(201);
+    const hotelId = tenant.body.id as string;
+    const room = await request(http).post('/api/hotel/rooms').set(auth(token))
+      .send({ roomNumber: 'D1', type: 'Double', rate: 50000, capacity: 2, hotelId }).expect(201);
+    const guest = await request(http).post('/api/hotel/guests').set(auth(token))
+      .send({ name: 'Fixture Guest', phone: '+255700000046', hotelId }).expect(201);
+    const params = { destination: 'Desk Inventory Hotel', checkIn: '2030-06-10', checkOut: '2030-06-12' };
+    const searching = () => request(http).get('/api/lala-public/search').query(params).expect(200);
+
+    expect((await searching()).body[0]?.availableRooms[0]?.id).toBe(room.body.id);
+    const booking = await request(http).post('/api/hotel/bookings').set(auth(token))
+      .send({ roomId: room.body.id, guestId: guest.body.id, checkIn: params.checkIn, checkOut: params.checkOut }).expect(201);
+    expect((await searching()).body).toEqual([]);
+    expect(booking.body.hotelId).toBe(hotelId);
+
+    // Legacy HotelOS records omitted hotelId; their rooms must still remain unavailable.
+    await app.get(DataSource).getRepository(HotelBooking).update(booking.body.id, { hotelId: null });
+    expect((await searching()).body).toEqual([]);
+    const followingNight = await request(http).get('/api/lala-public/search')
+      .query({ ...params, checkIn: params.checkOut, checkOut: '2030-06-13' }).expect(200);
+    expect(followingNight.body[0]?.availableRooms[0]?.id).toBe(room.body.id);
   });
 
   it('turns a hotel reverse offer into a real booking', async () => {

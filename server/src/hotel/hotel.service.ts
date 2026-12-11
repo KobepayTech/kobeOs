@@ -62,7 +62,7 @@ export class BookingsService extends OwnedCrudService<HotelBooking> {
       const bookings = tx.getRepository(HotelBooking);
       await this.assertDatesAvailable(bookings, ownerId, room.id, checkIn, checkOut);
       const booking = await bookings.save(bookings.create({
-        ownerId, roomId: dto.roomId, guestId: dto.guestId, checkIn, checkOut,
+        ownerId, hotelId: room.hotelId, roomId: room.id, guestId: dto.guestId, checkIn, checkOut,
         guestCount: dto.guestCount ?? 1, totalAmount: dto.totalAmount ?? 0,
         currency: dto.currency ?? room.currency, status: 'CONFIRMED',
       }));
