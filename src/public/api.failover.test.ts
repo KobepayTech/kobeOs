@@ -88,6 +88,47 @@ describe('public API dual-origin failover', () => {
     expect(fetchMock.mock.calls[2][1]?.method).toBe('POST');
   });
 
+  it('does not send a public order to a frontend that serves HTML for /health', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('<!doctype html><title>Storefront</title>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }))
+      .mockResolvedValueOnce(Response.json({ status: 'ok', db: 'connected' }))
+      .mockResolvedValueOnce(Response.json({ id: 'order-1' }));
+    const { publicApi } = await import('./api');
+
+    await expect(publicApi('/public/hotel/demo/orders', {
+      method: 'POST',
+      body: JSON.stringify({ items: [] }),
+    })).resolves.toEqual({ id: 'order-1' });
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`${PRIMARY}/health`, 'GET'],
+      [`${BACKUP}/health`, 'GET'],
+      [`${BACKUP}/public/hotel/demo/orders`, 'POST'],
+    ]);
+  });
+
+  it('does not cache a successful HTTP response with an invalid API body', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('<!doctype html><title>Storefront</title>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }))
+      .mockResolvedValueOnce(new Response('backup unavailable', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ status: 'ok', db: 'connected' }))
+      .mockResolvedValueOnce(Response.json({ id: 'order-1' }));
+    const { publicApi } = await import('./api');
+
+    await expect(publicApi('/public/hotel/demo/menu')).rejects.toThrow('API 503');
+    await expect(publicApi('/public/hotel/demo/orders', { method: 'POST' }))
+      .resolves.toEqual({ id: 'order-1' });
+    expect(fetchMock.mock.calls.slice(2).map(([url]) => url)).toEqual([
+      `${PRIMARY}/health`,
+      `${PRIMARY}/public/hotel/demo/orders`,
+    ]);
+  });
+
   it('never replays a write when the selected origin fails after the probe', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
