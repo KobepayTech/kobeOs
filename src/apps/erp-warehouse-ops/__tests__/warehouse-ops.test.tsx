@@ -67,7 +67,7 @@ describe('Warehouse Ops dashboard', () => {
     vi.mocked(hasStoredSession).mockReturnValue(false);
     render(<WarehouseOpsApp />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Sign in to KobeOS');
-    expect(screen.getByRole('tab', { name: 'PENDING', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^PENDING$/ })).toBeInTheDocument();
     expect(screen.queryByText('No tickets in pending.')).not.toBeInTheDocument();
     expect(api).not.toHaveBeenCalled();
   });
