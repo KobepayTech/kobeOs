@@ -11,7 +11,7 @@ describe('desktop live broadcast schema startup', () => {
       port: Number(process.env.DB_PORT ?? '5432'),
       username: process.env.DB_USERNAME ?? 'kobe',
       password: process.env.DB_PASSWORD ?? 'kobe',
-      database: process.env.DB_DATABASE_E2E ?? 'kobeos_e2e',
+      database: process.env.DB_DATABASE_E2E ?? process.env.DB_DATABASE ?? 'kobeos_e2e',
       entities: [LiveBroadcastSettings],
     };
     const schema = `desktop_broadcast_${randomBytes(8).toString('hex')}`;
