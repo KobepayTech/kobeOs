@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { publicApi } from './api';
 import { MapPin, Truck, CheckCircle2, Loader2, Search, PackageCheck, LockKeyhole } from 'lucide-react';
 
@@ -25,17 +25,38 @@ export default function CargoTzTrack({ tracking }: { tracking?: string }) {
   const [loading, setLoading] = useState(!!tracking);
   const [error, setError] = useState<string | null>(null);
 
-  const load = async (tn: string) => {
+  const lookup = useRef<AbortController | null>(null);
+  const load = useCallback(async (tn: string) => {
     if (!tn.trim()) return;
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
     setLoading(true); setError(null); setData(null);
-    try { setData(await publicApi<Track>(`/cargotz-track/${encodeURIComponent(tn.trim().toUpperCase())}`)); }
-    catch { setError('Tracking number not found.'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { if (tracking) load(tracking); }, [tracking]);
+    try {
+      const parcel = await publicApi<Track>(
+        `/cargotz-track/${encodeURIComponent(tn.trim().toUpperCase())}`,
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (!controller.signal.aborted) setData(parcel);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      const notFound = typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 404;
+      setError(notFound ? 'Tracking number not found.' : 'Tracking is temporarily unavailable. Please try again.');
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (tracking) {
+      setInput(tracking);
+      void load(tracking);
+    }
+    return () => lookup.current?.abort();
+  }, [load, tracking]);
 
-  const stages = data?.timeline.some((event) => event.status === 'AWAITING_HANDOFF') ? STAGES : STAGES.slice(1);
-  const currentIdx = data ? stages.indexOf(data.status) : -1;
+  const recorded = new Map(data?.timeline.map((event) => [event.status, event]));
+  const stages = STAGES.filter((stage) => stage !== 'AWAITING_HANDOFF' || recorded.has(stage) || data?.status === stage);
+  if (data?.status === 'CANCELLED' || recorded.has('CANCELLED')) stages.push('CANCELLED');
 
   return (
     <div className="min-h-[100dvh] bg-slate-50 text-slate-900">
@@ -51,13 +72,13 @@ export default function CargoTzTrack({ tracking }: { tracking?: string }) {
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input value={input} onChange={(e) => setInput(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') load(input); }}
-              placeholder="CTZ-2026...-000234" className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-200 text-sm font-mono" />
+              aria-label="Tracking number" placeholder="Carton code or CTZ reference" className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-200 text-sm font-mono" />
           </div>
           <button onClick={() => load(input)} className="h-11 px-4 rounded-xl bg-emerald-600 text-white font-bold text-sm">Track</button>
         </div>
 
         {loading && <div className="grid place-items-center py-12"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>}
-        {error && <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-3">{error}</div>}
+        {error && <div role="alert" className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-3">{error}</div>}
 
         {data && (
           <>
@@ -80,17 +101,18 @@ export default function CargoTzTrack({ tracking }: { tracking?: string }) {
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Journey</div>
               <div className="space-y-0">
                 {stages.map((stage, i) => {
-                  const done = i <= currentIdx;
-                  const ev = data.timeline.find((e) => e.status === stage);
+                  const ev = recorded.get(stage);
+                  const current = stage === data.status;
+                  const done = current || Boolean(ev);
                   return (
-                    <div key={stage} className="flex gap-3">
+                    <div key={stage} className="flex gap-3" aria-current={current ? 'step' : undefined}>
                       <div className="flex flex-col items-center">
                         <div className={`w-3 h-3 rounded-full ${done ? 'bg-emerald-500' : 'bg-slate-200'}`} />
-                        {i < stages.length - 1 && <div className={`w-0.5 flex-1 min-h-[28px] ${i < currentIdx ? 'bg-emerald-500' : 'bg-slate-200'}`} />}
+                        {i < stages.length - 1 && <div className={`w-0.5 flex-1 min-h-[28px] ${done && recorded.has(stages[i + 1]) ? 'bg-emerald-500' : 'bg-slate-200'}`} />}
                       </div>
                       <div className={`pb-3 ${done ? '' : 'opacity-40'}`}>
                         <div className="text-sm font-semibold">{LABEL[stage]}</div>
-                        {ev && <div className="text-[11px] text-slate-400">{new Date(ev.at).toLocaleString()}</div>}
+                        <div className="text-[11px] text-slate-500">{ev ? new Date(ev.at).toLocaleString() : current ? 'Current status' : 'No scan recorded'}</div>
                       </div>
                     </div>
                   );
