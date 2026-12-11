@@ -137,7 +137,7 @@ export default function PropertyPaymentsApp() {
   };
 
   const confirmPrinted = async (order: PaymentOrder) => {
-    const updated = await api<PaymentOrder>(`/property/payment-orders/${order.id}/printed`, { method: 'POST', offlineFallback: false });
+    const updated = await api<PaymentOrder>(`/property/payment-orders/${order.id}/printed`, { method: 'POST' });
     setSelected(current => current?.id === order.id ? { ...current, status: updated.status } : current);
     await load();
   };
