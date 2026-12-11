@@ -1,3 +1,5 @@
+import { LanguageChoices } from '@/components/LanguageChoices';
+import { useKobeCopy } from '@/lib/kobe-language';
 import GuidedBusinessSetup from '@/components/GuidedBusinessSetup';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { appRegistry } from './registry';
@@ -385,6 +387,7 @@ const appShortcuts = [
 /*  Desktop component                                                  */
 /* ------------------------------------------------------------------ */
 export function Desktop() {
+  const t = useKobeCopy();
   const {
     launchApp,
     showContextMenu,
@@ -650,7 +653,7 @@ export function Desktop() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setSearchFocused(false)}
-                placeholder="Search Apps"
+                placeholder={t("Search Apps", "Tafuta programu")}
                 className="w-full h-full bg-transparent pl-11 pr-4 text-sm outline-none"
                 style={{
                   color: 'var(--os-text-primary)',
@@ -659,10 +662,14 @@ export function Desktop() {
             </div>
           </div>
 
+          <div className="mb-2" style={{ color: 'var(--os-text-secondary)' }}>
+            <LanguageChoices compact />
+          </div>
+
           {/* Voice hint */}
           <div className="flex items-center gap-1.5 mb-6">
             <span className="text-[11px]" style={{ color: 'var(--os-text-muted)' }}>
-              Press and hold
+              {t('Press and hold', 'Bonyeza na ushikilie')}
             </span>
             <kbd
               className="inline-flex items-center justify-center px-1.5 h-4 rounded text-[10px] font-medium"
@@ -675,7 +682,7 @@ export function Desktop() {
               S
             </kbd>
             <span className="text-[11px]" style={{ color: 'var(--os-text-muted)' }}>
-              to speak
+              {t('to speak', 'ili kuzungumza')}
             </span>
             <Mic
               className="ml-0.5"
@@ -747,7 +754,7 @@ export function Desktop() {
                 className="text-sm font-semibold"
                 style={{ color: 'var(--os-text-primary)' }}
               >
-                My Tasks
+                {t('My Tasks', 'Kazi zangu')}
               </span>
               <button
                 onClick={() => setShowAddTask(!showAddTask)}
@@ -755,7 +762,7 @@ export function Desktop() {
                 style={{ color: 'var(--os-text-secondary)' }}
               >
                 <Plus style={{ width: 12, height: 12 }} />
-                Add Task
+                {t('Add Task', 'Ongeza kazi')}
               </button>
             </div>
 
@@ -774,7 +781,7 @@ export function Desktop() {
                         setNewTaskText('');
                       }
                     }}
-                    placeholder="Enter a new task..."
+                    placeholder={t("Enter a new task...", "Andika kazi mpya...")}
                     autoFocus
                     className="flex-1 h-9 px-3 rounded-xl text-sm outline-none placeholder:text-[var(--os-text-muted)]"
                     style={{

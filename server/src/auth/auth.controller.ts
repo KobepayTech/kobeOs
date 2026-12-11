@@ -1,4 +1,5 @@
-import { Body, Controller, ForbiddenException, Get, HttpException, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { PhoneSigninService, RequestPhoneCodeDto, VerifyPhoneCodeDto } from './phone-signin.service';
+import { Body, Controller, Optional, ServiceUnavailableException, ForbiddenException, Get, HttpException, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { timingSafeEqual } from 'crypto';
 import { Throttle } from '@nestjs/throttler';
@@ -56,7 +57,42 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly resets: PasswordResetService,
+    @Optional() private readonly phones?: PhoneSigninService,
   ) {}
+
+  @Post('phone/request')
+  requestPhoneCode(@Body() dto: RequestPhoneCodeDto) {
+    if (!this.phones) throw new ServiceUnavailableException('SMS sign-in is unavailable.');
+    return this.phones.request(dto);
+  }
+
+  @Post('phone/verify')
+  verifyPhoneCode(@Body() dto: VerifyPhoneCodeDto) {
+    if (!this.phones) throw new ServiceUnavailableException('SMS sign-in is unavailable.');
+    return this.phones.verify(dto);
+  }
+
+  @Post('desktop/phone/request')
+  async desktopPhoneCode(@Body() dto: RequestPhoneCodeDto) {
+    this.assertDesktopBridge();
+    try { return await this.cloudRequest('/auth/phone/request', { method: 'POST', body: JSON.stringify(dto) }); }
+    catch (error) {
+      if (error instanceof CloudUnavailableError) throw new ServiceUnavailableException('SMS sign-in is unavailable.');
+      throw error;
+    }
+  }
+
+  @Post('desktop/phone/verify')
+  async desktopVerifyPhoneCode(@Body() dto: VerifyPhoneCodeDto) {
+    this.assertDesktopBridge();
+    try {
+      const cloud = await this.cloudRequest<CloudAuthResponse>('/auth/phone/verify', { method: 'POST', body: JSON.stringify(dto) });
+      return await this.exchangeCloudIdentity(cloud.accessToken, cloud.refreshToken);
+    } catch (error) {
+      if (error instanceof CloudUnavailableError) throw new ServiceUnavailableException('SMS sign-in is unavailable.');
+      throw error;
+    }
+  }
 
   @Post('register')
   register(@Body() dto: RegisterDto) {
@@ -280,8 +316,8 @@ export class AuthController {
    */
   @Get('sign-in-methods')
   @Throttle({ default: { limit: process.env.NODE_ENV === 'test' ? 10000 : 60, ttl: 60000 } })
-  signInMethods() {
-    return this.auth.signInMethods();
+  async signInMethods() {
+    return { ...await this.auth.signInMethods(), phoneCode: { enabled: this.phones?.isEnabled() ?? false } };
   }
 
   private oauthCookie(provider: string) { return `kobeos_oauth_${provider}`; }

@@ -1,3 +1,5 @@
+import { PhoneSigninService } from './phone-signin.service';
+import { BeemModule } from '../notifications/beem.module';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -29,8 +31,9 @@ import { SystemModule } from '../system/system.module';
     UsersModule,
     MailerModule,
     SystemModule,
+    BeemModule,
   ],
-  providers: [AuthService, JwtStrategy, PasswordResetService],
+  providers: [PhoneSigninService, AuthService, JwtStrategy, PasswordResetService],
   controllers: [AuthController],
   exports: [AuthService],
 })
