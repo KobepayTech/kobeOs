@@ -2,7 +2,7 @@ import {
   Controller, ForbiddenException, Get, Headers, HttpCode, Injectable, Post, Query, Req,
   RawBodyRequest, ServiceUnavailableException,
 } from '@nestjs/common';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import { Public } from '../common/public.decorator';
 import { isOptOut } from '../whatsapp/whatsapp.parser';
@@ -32,7 +32,7 @@ const date = (value: string) => {
   const ms = Date.parse(value);
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value ? ms : NaN;
 };
-const help = 'Lala test booking. To find rooms, send:\nBOOK Dar es Salaam | YYYY-MM-DD | YYYY-MM-DD | 2\nUse check-in, check-out and number of guests. No payment is collected in this chat.';
+const help = 'Lala booking. To find rooms, send:\nBOOK Dar es Salaam | YYYY-MM-DD | YYYY-MM-DD | 2\nUse check-in, check-out and number of guests. No payment is collected in this chat.';
 
 @Injectable()
 export class LalaWhatsAppService {
@@ -40,19 +40,23 @@ export class LalaWhatsAppService {
 
   private config() {
     const {
-      LALA_WA_PILOT, LALA_CLOUD_BOOKING_ENABLED, LALA_WA_PHONE_NUMBER_ID: numberId,
+      LALA_WA_PILOT, LALA_WA_LIVE, LALA_CLOUD_BOOKING_ENABLED, LALA_WA_PHONE_NUMBER_ID: numberId,
       LALA_WA_ACCESS_TOKEN: access, LALA_WA_APP_SECRET: appSecret,
       LALA_WA_VERIFY_TOKEN: verify, LALA_WA_QUOTE_SECRET: quoteSecret,
-      LALA_WA_GRAPH_VERSION: version, LALA_WA_TEST_PHONE_NUMBERS: phones, LALA_WA_TEST_HOTEL_ID: hotelId,
+      LALA_WA_GRAPH_VERSION: version, LALA_WA_TEST_PHONE_NUMBERS: phones, LALA_WA_TEST_HOTEL_ID: hotelId, LALA_WA_LIVE_HOTEL_IDS: liveHotels,
     } = process.env;
     const allowed = new Set((phones ?? '').split(',').map(p => p.trim()).filter(p => /^[1-9]\d{9,14}$/.test(p)));
-    if (LALA_WA_PILOT !== 'true' || LALA_CLOUD_BOOKING_ENABLED !== 'true' ||
+    const live = LALA_WA_LIVE === 'true';
+    const pilot = LALA_WA_PILOT === 'true';
+    const hotels = new Set((live ? (liveHotels ?? '').split(',') : [hotelId ?? ''])
+      .map(value => value.trim().toLowerCase()).filter(Boolean));
+    if (pilot === live || LALA_CLOUD_BOOKING_ENABLED !== 'true' ||
         !numberId || !/^\d+$/.test(numberId) || !access || !appSecret ||
         !verify || verify.length < 24 || !quoteSecret || quoteSecret.length < 32 ||
-        !version || !/^v\d+\.\d+$/.test(version) || !allowed.size || !hotelId || !uuid.test(hotelId)) {
-      throw new ServiceUnavailableException('Lala WhatsApp test pilot is not configured');
+        !version || !/^v\d+\.\d+$/.test(version) || (!live && !allowed.size) || !hotels.size || [...hotels].some(id => !uuid.test(id))) {
+      throw new ServiceUnavailableException('Lala WhatsApp is not configured');
     }
-    return { numberId, access, appSecret, verify, quoteSecret, version, allowed, hotelId };
+    return { numberId, access, appSecret, verify, quoteSecret, version, allowed, hotels, live };
   }
 
   verify(mode = '', token = '', challenge = '') {
@@ -93,7 +97,7 @@ export class LalaWhatsAppService {
             payload.metadata?.phone_number_id !== config.numberId) continue;
         for (const message of payload.messages ?? []) {
           const from = message.from;
-          if (!from || !config.allowed.has(from)) continue;
+          if (!from || !/^[1-9]\d{9,14}$/.test(from) || (!config.live && !config.allowed.has(from))) continue;
           const name = payload.contacts?.find(c => c.wa_id === from)?.profile?.name || 'WhatsApp guest';
           const response = await this.handle(message, from, name, config);
           if (response) {
@@ -114,6 +118,9 @@ export class LalaWhatsAppService {
 
   private async handle(message: Message, from: string, name: string, config: ReturnType<LalaWhatsAppService['config']>) {
     const body = message.text?.body?.trim() ?? '';
+    const label = config.live ? '' : 'Test ';
+    const quoteScope = `${config.live ? 'live' : 'test'}:${config.numberId}:${from}`;
+    const instructions = config.live ? help : help.replace('Lala booking', 'Lala test booking');
     if (isOptOut(body)) return;
     const selected = message.interactive?.list_reply?.id;
     const confirmed = message.interactive?.button_reply?.id;
@@ -121,19 +128,26 @@ export class LalaWhatsAppService {
       const action = selected || confirmed || '';
       if (selected ? !action.startsWith('pick:') : !action.startsWith('book:')) return;
       const token = action.slice(5);
-      const quote = this.open(token, from, config.quoteSecret);
-      if (!quote || quote.hotelId !== config.hotelId) return this.text('That offer expired. Send a new BOOK search.');
+      const quote = this.open(token, quoteScope, config.quoteSecret);
+      if (!quote || !config.hotels.has(quote.hotelId)) return this.text('That offer expired. Send a new BOOK search.');
       const nights = (date(quote.checkOut) - date(quote.checkIn)) / day;
       if (selected) return {
         type: 'interactive', interactive: {
           type: 'button',
-          body: { text: `Test reservation: ${quote.checkIn} to ${quote.checkOut}, ${quote.guests} guest(s). Total: ${quote.currency} ${quote.rate * nights}. Pay at the hotel; no payment in WhatsApp.` },
+          body: { text: `${label}Reservation: ${quote.checkIn} to ${quote.checkOut}, ${quote.guests} guest(s). Total: ${quote.currency} ${quote.rate * nights}. Pay at the hotel; no payment in WhatsApp.` },
           action: { buttons: [{ type: 'reply', reply: { id: `book:${token}`, title: 'Confirm reservation' } }] },
         },
       };
       try {
-        const { booking, hotel } = await this.lala.bookFromVerifiedWhatsApp({ phone: `+${from}`, name }, quote);
-        return this.text(`${booking.status === 'CONFIRMED' ? 'Test reservation confirmed' : 'Test request sent; awaiting hotel approval'}: ${hotel}. Reference: ${booking.id}. No payment taken.`);
+        // Use the signed action as a durable booking identity: even a delayed
+        // duplicate after cancellation must not create a new reservation.
+        const id = createHash('sha256').update(`lala-wa:${quoteScope}:${token}`).digest('hex');
+        const bookingId = `${id.slice(0, 8)}-${id.slice(8, 12)}-8${id.slice(13, 16)}-a${id.slice(17, 20)}-${id.slice(20, 32)}`;
+        const { booking, hotel } = await this.lala.bookFromVerifiedWhatsApp({ phone: `+${from}`, name }, { ...quote, bookingId });
+        const status = booking.status === 'PENDING' ? 'request sent; awaiting hotel approval'
+          : booking.status === 'CONFIRMED' ? 'reservation confirmed'
+          : `reservation status: ${booking.status.toLowerCase().replaceAll('_', ' ')}`;
+        return this.text(`${config.live ? status[0].toUpperCase() + status.slice(1) : label + status}: ${hotel}. Reference: ${booking.id}. No payment taken.`);
       } catch (error) {
         const status = (error as { getStatus?: () => number }).getStatus?.();
         if (status === 400 || status === 404 || status === 409) {
@@ -144,34 +158,36 @@ export class LalaWhatsAppService {
     }
     if (message.type !== 'text' || !body) return;
     const match = /^BOOK\s+([^|]{1,80})\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*([1-8])$/i.exec(body);
-    if (!match) return this.text(help);
+    if (!match) return this.text(instructions);
     const [, destination, checkIn, checkOut, guestCount] = match;
     const nights = (date(checkOut) - date(checkIn)) / day;
     if (!destination.trim() || !Number.isInteger(nights) || nights < 1 || nights > 30 ||
-        date(checkIn) < date(new Date().toISOString().slice(0, 10))) return this.text(help);
+        date(checkIn) < date(new Date().toISOString().slice(0, 10))) return this.text(instructions);
     const search = { destination: destination.trim(), checkIn, checkOut, guests: guestCount };
     const hotels = await this.lala.search(search);
     const rows: Row[] = [];
     for (const { hotel, availableRooms } of hotels) {
-      if (hotel.id !== config.hotelId) continue;
-      for (const room of availableRooms.slice(0, 8)) {
+      const hotelId = String(hotel.id).toLowerCase();
+      if (!config.hotels.has(hotelId)) continue;
+      for (const room of availableRooms.slice(0, 3)) {
+        if (rows.length >= 8) break;
         const rate = Number(room.rate);
         const currency = String(room.currency);
         const roomId = String(room.id);
         if (!uuid.test(roomId) || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(rate) || rate < 0) continue;
-        const token = this.seal({ hotelId: config.hotelId, roomId, checkIn, checkOut, guests: Number(guestCount), rate,
-          currency, expires: Math.floor(Date.now() / 1000) + 600 }, from, config.quoteSecret);
+        const token = this.seal({ hotelId, roomId, checkIn, checkOut, guests: Number(guestCount), rate,
+          currency, expires: Math.floor(Date.now() / 1000) + 600 }, quoteScope, config.quoteSecret);
         rows.push({
-          id: `pick:${token}`, title: String(room.type || hotel.name).slice(0, 24),
-          description: `${currency} ${rate * nights} total • ${room.bookingMode === 'instant' ? 'Instant' : 'Hotel approval'}`.slice(0, 72),
+          id: `pick:${token}`, title: String(config.live ? hotel.name : room.type || hotel.name).slice(0, 24),
+          description: `${currency} ${rate * nights} total · ${String(room.type).slice(0, 18)} · ${room.bookingMode === 'instant' ? 'Instant' : 'Hotel approval'}`.slice(0, 72),
         });
       }
     }
-    if (!rows.length) return this.text('No test rooms match those dates. Try another BOOK search.');
+    if (!rows.length) return this.text(config.live ? 'No rooms match those dates. Try another BOOK search.' : 'No test rooms match those dates. Try another BOOK search.');
     return {
       type: 'interactive', interactive: {
-        type: 'list', body: { text: 'Choose a Lala test room. No payment is taken here.' },
-        action: { button: 'See rooms', sections: [{ title: 'Available test rooms', rows }] },
+        type: 'list', body: { text: config.live ? 'Choose a Lala room. No payment is taken here.' : 'Choose a Lala test room. No payment is taken here.' },
+        action: { button: 'See rooms', sections: [{ title: config.live ? 'Available rooms' : 'Available test rooms', rows }] },
       },
     };
   }

@@ -87,3 +87,29 @@ test('the public Worker normalizes HTTPS before calling the Durable Object stub'
   assert.equal(forwarded.headers.get('content-type'), 'text/plain');
   assert.equal(await forwarded.text(), 'order');
 });
+
+test('Lala WhatsApp configuration is forwarded but never enabled by default', () => {
+  const inert = new KobeApiContainer({ container: {} }, env);
+  assert.equal(inert.envVars.LALA_WA_LIVE, undefined);
+  const live = new KobeApiContainer({ container: {} }, {
+    ...env, LALA_WA_LIVE: 'true', LALA_WA_LIVE_HOTEL_IDS: 'hotel-test',
+    LALA_WA_PHONE_NUMBER_ID: '12345', LALA_WA_APP_SECRET: 'synthetic',
+  });
+  assert.equal(live.envVars.LALA_WA_LIVE, 'true');
+  assert.equal(live.envVars.LALA_WA_LIVE_HOTEL_IDS, 'hotel-test');
+  assert.equal(live.envVars.LALA_WA_PHONE_NUMBER_ID, '12345');
+  assert.equal(live.envVars.LALA_WA_APP_SECRET, 'synthetic');
+});
+
+test('the Lala WhatsApp challenge never falls through to the legacy origin', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const { api, calls } = fixture({ failPost: true });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({ unexpected: true }));
+  const response = await worker.fetch(new Request('https://example/api/lala-whatsapp/webhook'), {
+    ...env, LEGACY_ORIGIN_URL: 'https://legacy.example', KOBE_API: { getByName() { return api; } },
+  });
+  assert.equal(response.status, 503);
+  assert.equal(calls.requests.length, 1);
+  assert.equal(fetchMock.mock.calls.length, 0);
+});

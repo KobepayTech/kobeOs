@@ -194,10 +194,12 @@ describe('Continuity sync across two databases (e2e)', () => {
     const me = await register(origin, 'whatsapp-lala@e2e.test');
     const { hotelId, roomId } = await hotelWithRoom(me.token, 'whatsapp-01');
     await originContinuity.grantRoom(me.id, { hotelId, roomId, fromDate: '2032-08-01', toDate: '2032-08-04' });
+    const liveHotel = await hotelWithRoom(me.token, 'whatsapp-live-02');
+    await originContinuity.grantRoom(me.id, { ...liveHotel, fromDate: '2032-08-01', toDate: '2032-08-04' });
     await originSync.runOnce(transport);
 
     const vars = {
-      LALA_CLOUD_BOOKING_ENABLED: 'true', LALA_WA_PILOT: 'true', LALA_WA_PHONE_NUMBER_ID: '12345',
+      LALA_CLOUD_BOOKING_ENABLED: 'true', LALA_WA_PILOT: 'true', LALA_WA_LIVE: 'false', LALA_WA_LIVE_HOTEL_IDS: '', LALA_WA_PHONE_NUMBER_ID: '12345',
       LALA_WA_ACCESS_TOKEN: 'synthetic-sender-token', LALA_WA_APP_SECRET: 'synthetic-meta-app-secret',
       LALA_WA_VERIFY_TOKEN: 'verify-test-token-24-characters', LALA_WA_QUOTE_SECRET: 'test-only-quote-signature-key-32-characters',
       LALA_WA_GRAPH_VERSION: 'v25.0', LALA_WA_TEST_PHONE_NUMBERS: '255700000090,255700000091',
@@ -268,6 +270,28 @@ describe('Continuity sync across two databases (e2e)', () => {
       const rows = await originDs.getRepository(HotelBooking).find();
       expect(rows).toHaveLength(1);
       expect(first).toContain(rows[0].cloudOriginId!);
+
+      // A redelivered confirmation cannot revive a cancelled reservation.
+      await cloudDs.getRepository(HotelBooking).update({ roomId }, { status: 'CANCELLED' });
+      await send(phone, click).expect(200);
+      expect(outgoing.at(-1)?.text?.body).toMatch(/cancelled/);
+      expect(await cloudDs.getRepository(HotelBooking).count()).toBe(1);
+
+      // Model live mode with two synthetic hotels and a mocked Meta sender.
+      const customer = '255799999999';
+      process.env.LALA_WA_LIVE = 'true';
+      process.env.LALA_WA_LIVE_HOTEL_IDS = liveHotel.hotelId;
+      await send(customer, search).expect(503); // pilot and live simultaneously
+      process.env.LALA_WA_PILOT = 'false';
+      await send(customer, search).expect(200);
+      const options = outgoing.at(-1)!.interactive!.action.sections![0].rows;
+      expect(options).toHaveLength(1);
+      await send(customer, { type: 'interactive', interactive: { list_reply: { id: options[0].id } } }).expect(200);
+      const liveConfirm = outgoing.at(-1)!.interactive!.action.buttons![0].reply.id;
+      await send(customer, { type: 'interactive', interactive: { button_reply: { id: liveConfirm } } }).expect(200);
+      expect(outgoing.at(-1)?.text?.body).toMatch(/^Reservation confirmed:/);
+      expect(await cloudDs.getRepository(HotelBooking).countBy({ roomId: liveHotel.roomId })).toBe(1);
+
     } finally {
       mock.mockRestore();
       for (const [key, value] of Object.entries(old)) {

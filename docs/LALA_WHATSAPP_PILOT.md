@@ -34,3 +34,23 @@ before creating the existing Lala booking and outbox records. Offers expire
 after ten minutes and cannot be accepted from a different WhatsApp number.
 This pilot does not send later approval notifications to WhatsApp; it only
 reports the result of the initial in-chat reservation or request.
+
+## Production activation (separate from the test pilot)
+
+Default is disabled. Pilot and live cannot run simultaneously in one process.
+After an end-to-end test on a dedicated registered Meta business sender,
+configure that sender's app secret and access token in the runtime secret
+store, subscribe its WABA to the signed callback, and use
+`LALA_WA_LIVE=true` with `LALA_WA_PILOT=false`. The live room list is
+restricted to `LALA_WA_LIVE_HOTEL_IDS`, a comma-separated list of hotels that
+have opted into this launch and have verified cloud inventory or approved
+requests. Do not put the test hotel, test credentials, or guest numbers in
+production. Replies follow customer messages only; the customer reviews
+dates and price before confirming, and pays at the property.
+
+Before enabling the live switch, verify the Lala cloud booking release,
+HotelOS reconnect sync, and production DB migration status. Start with one
+approved hotel, then test the signed provider callback and inbound read-only
+search with a controlled sender; do not create a real reservation for a
+verification unless separately authorized. Disabling the live switch stops
+new WhatsApp bookings without touching outstanding HotelOS imports.

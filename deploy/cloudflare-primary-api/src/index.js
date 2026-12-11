@@ -44,6 +44,17 @@ const OPTIONAL_CONTAINER_ENV = [
   'META_GRAPH_VERSION',
   'LICENSE_HMAC_SECRET',
   'LALA_CLOUD_BOOKING_ENABLED',
+  'LALA_WA_LIVE',
+  'LALA_WA_LIVE_HOTEL_IDS',
+  'LALA_WA_PILOT',
+  'LALA_WA_TEST_HOTEL_ID',
+  'LALA_WA_TEST_PHONE_NUMBERS',
+  'LALA_WA_PHONE_NUMBER_ID',
+  'LALA_WA_ACCESS_TOKEN',
+  'LALA_WA_APP_SECRET',
+  'LALA_WA_VERIFY_TOKEN',
+  'LALA_WA_QUOTE_SECRET',
+  'LALA_WA_GRAPH_VERSION',
   'CONTINUITY_SYNC_TOKEN',
   'BEEM_API_KEY',
   'BEEM_SECRET_KEY',
@@ -213,6 +224,7 @@ function canReplayToLegacy(request) {
 
 async function maybeFallbackRead(request, env, reason) {
   const { pathname } = new URL(request.url);
+  if (pathname === '/api/lala-whatsapp' || pathname.startsWith('/api/lala-whatsapp/')) return null;
   if (String(env.LALA_CLOUD_BOOKING_ENABLED) === 'true'
     && (pathname.startsWith('/api/lala-public/') || pathname.startsWith('/api/continuity/'))) {
     return null;
