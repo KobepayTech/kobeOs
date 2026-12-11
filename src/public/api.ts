@@ -49,42 +49,28 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
-async function fetchWithTimeout(
-  input: RequestInfo | URL,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  const upstreamSignal = init.signal;
-  const abort = () => controller.abort();
-
-  if (upstreamSignal) {
-    if (upstreamSignal.aborted) controller.abort();
-    else upstreamSignal.addEventListener('abort', abort, { once: true });
-  }
-
-  try {
-    return await fetch(input, { ...init, signal: controller.signal });
-  } finally {
-    window.clearTimeout(timer);
-    upstreamSignal?.removeEventListener('abort', abort);
-  }
-}
-
 async function probeBase(base: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
-    const res = await fetchWithTimeout(
-      `${base}/health`,
-      { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } },
-      PROBE_TIMEOUT_MS,
-    );
+    const res = await fetch(`${base}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
     if (!res.ok) return false;
+    // A static-host fallback can answer /api/health with the storefront HTML
+    // and HTTP 200. Only the API's positive health result can select a write.
+    const health = await res.json() as { status?: unknown } | null;
+    if (health?.status !== 'ok') return false;
     lastHealthyBase = base;
     lastHealthyAt = Date.now();
     return true;
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -221,12 +207,15 @@ export async function publicApi<T = unknown>(path: string, init: RequestInit = {
         throw error;
       }
 
-      if (!requiredBase) {
+      const text = await res.text();
+      const result = (text ? JSON.parse(text) : undefined) as T;
+      // Do not cache a malformed response as healthy before parsing it.
+      // Empty responses still return normally but prove nothing about routing.
+      if (!requiredBase && text) {
         lastHealthyBase = base;
         lastHealthyAt = Date.now();
       }
-      const text = await res.text();
-      return (text ? JSON.parse(text) : undefined) as T;
+      return result;
     } catch (error) {
       const normalized = error instanceof Error ? error : new Error(String(error));
       lastError = normalized;

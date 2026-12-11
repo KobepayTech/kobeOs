@@ -210,6 +210,6 @@ export const APP_MODULE: Record<string, string> = {
   "solitaire": "kobe-games"
 };
 
-export const SHARED_CORE_APPS: readonly string[] = ["kobe-home","app-store","file-manager","terminal","settings","system-settings","task-manager","package-manager","backup-restore","password-manager","browser","kobe-assistant","kobe-models","kobe-agents"];
+export const SHARED_CORE_APPS: readonly string[] = ["kobe-home","app-store","file-manager","terminal","settings","system-settings","subscriptions","task-manager","package-manager","backup-restore","password-manager","browser","kobe-assistant","kobe-models","kobe-agents"];
 
 export const OPERATOR_APPS: readonly string[] = ["kobetech-admin","kobetech-devops"];

@@ -1,3 +1,5 @@
+import { LanguageSettingsSection } from '@/components/LanguageChoices';
+import { useKobeCopy } from '@/lib/kobe-language';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -74,7 +76,9 @@ const tabs: TabDef[] = [
 
 export default function SystemSettingsApp() {
   const [activeTab, setActiveTab] = useState<TabKey>('appearance');
+  const t = useKobeCopy();
   const [settings, setSettings] = useState<SystemSettingsState>(loadSettings);
+  const languageLabel = t('Language', 'Lugha');
 
   /* persist on every change */
   useEffect(() => {
@@ -109,7 +113,7 @@ export default function SystemSettingsApp() {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{t.label}</span>
+                <span>{t.key === 'language' ? languageLabel : t.label}</span>
                 {isActive && (
                   <motion.div
                     layoutId="system-settings-indicator"
@@ -140,7 +144,7 @@ export default function SystemSettingsApp() {
             className="max-w-xl space-y-8"
           >
             {activeTab === 'appearance' && <AppearanceSection settings={settings} update={update} />}
-            {activeTab === 'language' && <LanguageSection settings={settings} update={update} />}
+            {activeTab === 'language' && <LanguageSettingsSection />}
             {activeTab === 'storage' && <StorageSection />}
             {activeTab === 'system' && <SystemInfoSection />}
             {activeTab === 'notifications' && <NotificationsSection settings={settings} update={update} />}
@@ -263,71 +267,6 @@ function ThemePreviewCard({
 }
 
 /* ════════════════════════ Language Section ════════════════════════ */
-
-function LanguageSection({
-  settings,
-  update,
-}: {
-  settings: SystemSettingsState;
-  update: <K extends keyof SystemSettingsState>(key: K, value: SystemSettingsState[K]) => void;
-}) {
-  return (
-    <div className="space-y-6">
-      <SectionHeader title="Language & Region" subtitle="Choose your preferred display language" />
-
-      <div className="space-y-3">
-        <label className="text-sm font-medium text-os-text-primary">Display Language</label>
-        <div className="relative">
-          <Globe className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-os-text-muted pointer-events-none" />
-          <select
-            value={settings.language}
-            onChange={(e) => update('language', e.target.value as SystemSettingsState['language'])}
-            className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-os-text-primary
-                       focus:outline-none focus:border-os-accent/50 focus:ring-1 focus:ring-os-accent/30
-                       appearance-none cursor-pointer transition-colors hover:bg-white/[0.07]"
-          >
-            <option value="english">English</option>
-            <option value="swahili">Kiswahili (Swahili)</option>
-            <option value="auto">Auto-detect</option>
-          </select>
-          <svg
-            className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-os-text-muted pointer-events-none"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
-        </div>
-        <p className="text-[11px] text-os-text-muted">
-          {settings.language === 'english' && 'All system menus, dialogs and notifications will be shown in English.'}
-          {settings.language === 'swahili' && 'Menyu zote, mazungumzo na arifa zitaonyeshwa kwa Kiswahili.'}
-          {settings.language === 'auto' && 'KobeOS will match your browser or OS language preference.'}
-        </p>
-      </div>
-
-      {/* Language details */}
-      <div className="p-4 rounded-xl border border-white/10 bg-white/[0.03] space-y-2">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-os-text-muted">Date format</span>
-          <span className="text-os-text-primary font-mono">DD/MM/YYYY</span>
-        </div>
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-os-text-muted">Time format</span>
-          <span className="text-os-text-primary">24-hour</span>
-        </div>
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-os-text-muted">Number format</span>
-          <span className="text-os-text-primary">1,234.56</span>
-        </div>
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-os-text-muted">Currency</span>
-          <span className="text-os-text-primary">TZS (Tanzanian Shilling)</span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /* ════════════════════════ Storage Section ════════════════════════ */
 

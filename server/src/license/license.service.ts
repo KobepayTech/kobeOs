@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { MoreThan, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID } from 'crypto';
 import { OsLicense, OS_LICENSE_PRICES } from './os-license.entity';
@@ -195,6 +195,35 @@ export class LicenseService {
   }
 
   // ── Poll for activation (client polls after USSD push) ───────────────────
+
+  /** Account-only overview; never returns the token, receipt or phone details. */
+  async getBillingDetails(userId: string) {
+    const columns = { plan: true, status: true, amountTzs: true, expiresAt: true } as const;
+    const currentAt = Date.now();
+    const current = await this.repo.findOne({
+      where: { userId, status: 'active', expiresAt: MoreThan(new Date(currentAt)) },
+      select: columns,
+      order: { createdAt: 'DESC' },
+    }) ?? await this.repo.findOne({
+      where: { userId },
+      select: columns,
+      order: { createdAt: 'DESC' },
+    });
+    const expiresAt = current?.expiresAt?.getTime() ?? null;
+    return {
+      introductoryTrialDays: TRIAL_DURATION_MS / 86_400_000,
+      periodDays: LICENSE_DURATION_MS / 86_400_000,
+      priceTzs: OS_LICENSE_PRICES,
+      paymentMethod: this.palmPesa.isConfigured() ? 'configured' : 'unavailable',
+      current: current ? {
+        plan: current.plan,
+        status: current.status === 'active' && (expiresAt === null || expiresAt <= currentAt)
+          ? 'expired' : current.status,
+        introductoryTrial: current.plan === 'trial' && Number(current.amountTzs) === 0,
+        expiresAt,
+      } : null,
+    };
+  }
 
   async getActiveLicense(userId: string): Promise<{ token: string; expiresAt: number } | null> {
     const license = await this.repo.findOne({

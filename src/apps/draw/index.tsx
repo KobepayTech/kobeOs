@@ -45,7 +45,7 @@ export default function DrawApp() {
   const saveSnapshot = useCallback(() => {
     const ctx = getCtx();
     const canvas = canvasRef.current;
-    if (!ctx || !canvas) return;
+    if (!ctx || !canvas || canvas.width < 1 || canvas.height < 1) return;
     const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
     setHistory((prev) => {
       const next = prev.slice(0, historyIndex + 1);
@@ -60,17 +60,20 @@ export default function DrawApp() {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
-    const rect = container.getBoundingClientRect();
+    // A minimized or not-yet-laid-out window can briefly measure as zero.
+    // Resizing a canvas also erases its bitmap, so ignore those measurements.
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+    if (width < 1 || height < 1 || (canvas.width === width && canvas.height === height)) return;
     const ctx = canvas.getContext('2d');
-    const oldData = ctx?.getImageData(0, 0, canvas.width, canvas.height);
-    canvas.width = rect.width;
-    canvas.height = rect.height;
-    if (ctx && oldData) {
-      ctx.putImageData(oldData, 0, 0);
-    } else if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
+    if (!ctx) return;
+    const oldData = canvas.width > 0 && canvas.height > 0
+      ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
+    canvas.width = width;
+    canvas.height = height;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    if (oldData) ctx.putImageData(oldData, 0, 0);
   }, []);
 
   useEffect(() => {
@@ -84,7 +87,7 @@ export default function DrawApp() {
     // Init white background
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
-    if (canvas && ctx && canvas.width > 0) {
+    if (canvas && ctx && canvas.width > 0 && canvas.height > 0) {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -109,12 +112,12 @@ export default function DrawApp() {
 
   const startDrawing = (e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
+    const ctx = getCtx();
+    const canvas = canvasRef.current;
+    if (!ctx || !canvas || canvas.width < 1 || canvas.height < 1) return;
     const pos = getPos(e);
     setIsDrawing(true);
     setStartPoint(pos);
-    const ctx = getCtx();
-    const canvas = canvasRef.current;
-    if (!ctx || !canvas) return;
     if (tool === 'brush' || tool === 'eraser') {
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);

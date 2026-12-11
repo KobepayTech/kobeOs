@@ -1,3 +1,4 @@
+import { useKobeCopy } from '@/lib/kobe-language';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -71,10 +72,15 @@ function moduleIsInstalled(module: StoreModule, installedIds: string[]) {
 export default function AppStore({
   onboarding = false,
   onComplete,
+  onBackToSetup,
+  onAppOpened,
 }: {
   onboarding?: boolean;
   onComplete?: () => void;
+  onBackToSetup?: () => void;
+  onAppOpened?: () => void;
 }) {
+  const t = useKobeCopy();
   const installedAppIds = useOSStore((state) => state.installedAppIds);
   const appEntitlements = useOSStore((state) => state.appEntitlements);
   const setAppEntitlements = useOSStore((state) => state.setAppEntitlements);
@@ -130,6 +136,25 @@ export default function AppStore({
     }
     setApps(getInstalledAppRegistry());
     return installMarketplaceApp(module.id);
+  };
+
+  const openModule = (module: StoreModule) => {
+    const state = useOSStore.getState();
+    const available = getInstalledAppRegistry();
+    const appId = [module.primaryAppId, ...module.appIds].find(
+      id => state.isAppInstalled(id) && available.some(app => app.id === id),
+    );
+    if (!appId) {
+      setError(t('This module is installed for your account, but none of its apps are enabled on this device.',
+        'Moduli hii imesakinishwa kwenye akaunti yako, lakini programu zake hazijawashwa kwenye kifaa hiki.'));
+      return;
+    }
+    if (!state.getApp(appId)) state.setApps(available);
+    const open = state.windows.find(win => win.appId === appId);
+    if (open) state.focusWindow(open.id);
+    else if (!state.launchApp(appId)) return;
+    setError('');
+    onAppOpened?.();
   };
 
   const installOne = async (moduleId: string) => {
@@ -197,9 +222,14 @@ export default function AppStore({
             </div>
           </div>
           {onboarding && (
-            <button onClick={onComplete} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0a1728] px-4 text-xs font-black text-white">
-              Continue to desktop <ArrowRight className="h-4 w-4" />
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {onBackToSetup && <button type="button" onClick={onBackToSetup} className="rounded-xl border border-slate-300 px-4 text-xs font-bold">
+                {t('Back to business setup', 'Rudi kwenye maandalizi ya biashara')}
+              </button>}
+              <button type="button" onClick={onComplete} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0a1728] px-4 text-xs font-black text-white">
+                {t('Continue to desktop', 'Endelea kwenye eneo kazi')} <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
           )}
         </div>
         <div className="mx-auto flex max-w-[1500px] gap-1 px-4 md:px-6">
@@ -302,7 +332,11 @@ export default function AppStore({
                   </div>
                   <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-4">
                     {installed ? (
-                      <div className="flex flex-1 items-center gap-2 text-xs font-black text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Module installed</div>
+                      <button type="button" onClick={() => openModule(module)}
+                        aria-label={t(`Open ${module.name}`, `Fungua ${module.name}`)}
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-50 px-4 text-xs font-black text-emerald-800 hover:bg-emerald-100">
+                        <CheckCircle2 className="h-4 w-4" /> {t('Open', 'Fungua')}
+                      </button>
                     ) : (
                       <>
                         <button onClick={() => toggleSelected(module.id)} className={cn('h-10 flex-1 rounded-xl border text-xs font-black', isSelected ? 'border-[#ff7616] bg-orange-50 text-orange-700' : 'border-slate-200 text-slate-600')}>{isSelected ? 'Selected' : 'Select'}</button>

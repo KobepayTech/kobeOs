@@ -23,6 +23,7 @@ import {
   type AppEntitlementSnapshot,
 } from '@/lib/appMarketplace';
 import { apiArray } from '@/lib/api';
+import { entitlementIdForApp } from './store-modules';
 
 interface OSStore {
   // Windows
@@ -273,7 +274,8 @@ export const useOSStore = create<OSStore>()(
       isAppOpen: (appId) => get().windows.some((w) => w.appId === appId),
       isAppInstalled: (appId) =>
         CORE_APP_IDS.includes(appId as typeof CORE_APP_IDS[number]) ||
-        get().installedAppIds.includes(appId),
+        get().installedAppIds.includes(appId) ||
+        get().installedAppIds.includes(entitlementIdForApp(appId)),
       setAppEntitlements: (records) => {
         const validRecords = apiArray<AppEntitlementSnapshot>(
           records,
