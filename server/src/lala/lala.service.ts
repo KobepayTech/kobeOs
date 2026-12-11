@@ -273,6 +273,7 @@ export class LalaService {
     hotel: HotelTenant,
     input: { roomId: string; checkIn: string; checkOut: string; guests?: number },
     pricing?: { totalAmount: number; currency: string },
+    quote?: { rate: number; currency: string; bookingId: string },
   ) {
     const { inDate, outDate, nights } = this.bookingDates(input.checkIn, input.checkOut);
     const guestCount = Math.max(1, Math.floor(Number(input.guests) || 1));
@@ -302,6 +303,9 @@ export class LalaService {
         .andWhere('booking.guestCount = :guestCount', { guestCount }).getOne();
       if (retry) return { booking: retry, room, nights, replayed: true };
     }
+    if (quote && (Number(room.rate) !== quote.rate || room.currency !== quote.currency)) {
+      throw new ConflictException('The quoted rate changed. Search for rooms again.');
+    }
     const conflicts = await tx.getRepository(HotelBooking).createQueryBuilder('b')
       .where('b.roomId = :roomId', { roomId: room.id })
       .andWhere("b.status IN ('PENDING','CONFIRMED','CHECKED_IN')")
@@ -330,6 +334,7 @@ export class LalaService {
       checkIn: inDate,
       checkOut: outDate,
       guestCount,
+      ...(quote ? { id: quote.bookingId } : {}),
       status: mode === 'instant' ? 'CONFIRMED' : 'PENDING',
       totalAmount,
       currency: pricing?.currency || room.currency,
@@ -389,6 +394,43 @@ export class LalaService {
       });
     }
     return { booking: result.booking, hotel: hotel.name, room: result.room.roomNumber, nights: result.nights };
+  }
+
+  /**
+   * Internal only: the WhatsApp channel calls this after checking Meta's signature and
+   * binding the signed quote to the sender and an approved hotel.
+   * Never expose the passport token or send a second notification channel.
+   */
+  async bookFromVerifiedWhatsApp(
+    identity: { phone: string; name: string },
+    input: { hotelId: string; roomId: string; checkIn: string; checkOut: string; guests: number; rate: number; currency: string; bookingId: string },
+  ) {
+    if (!this.cloudBookingEnabled() || !/^\+[1-9]\d{9,14}$/.test(identity.phone)) {
+      throw new BadRequestException('WhatsApp booking pilot is not available');
+    }
+    this.bookingDates(input.checkIn, input.checkOut);
+    return this.ds.transaction(async tx => {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lala-whatsapp:${identity.phone}`]);
+      const hotel = await tx.getRepository(HotelTenant).findOneBy({ id: input.hotelId });
+      if (!hotel) throw new NotFoundException('Hotel not found');
+      const repo = tx.getRepository(LalaPassport);
+      let passport = await repo.findOneBy({ phone: identity.phone });
+      if (passport && !passport.active) throw new BadRequestException('This Lala passport is inactive');
+      if (!passport) {
+        passport = await repo.save(repo.create({
+          phone: identity.phone, name: identity.name.trim().slice(0, 120) || 'WhatsApp guest',
+          passportNumber: code('LALA'), qrToken: randomBytes(24).toString('base64url'), active: true,
+        }));
+      }
+      const previous = await tx.getRepository(HotelBooking).findOneBy({ id: input.bookingId, hotelId: hotel.id });
+      if (previous) {
+        const folio = await tx.getRepository(LalaGuestFolio).findOneBy({ bookingId: previous.id, passportId: passport.id });
+        if (!folio) throw new ConflictException('Reservation does not match the current guest');
+        return { booking: previous, hotel: hotel.name };
+      }
+      const result = await this.createBookingRecord(tx, passport, hotel, input, undefined, input);
+      return { booking: result.booking, hotel: hotel.name };
+    });
   }
 
   async acceptOffer(passportToken: string, requestId: string, offerId: string) {
