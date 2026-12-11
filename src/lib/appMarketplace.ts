@@ -33,6 +33,7 @@ export const CORE_APP_IDS = [
   'kobe-home',
   'package-manager',
   'settings',
+  'subscriptions',
   'file-manager',
   'cargo-tz-ops',
 ] as const;

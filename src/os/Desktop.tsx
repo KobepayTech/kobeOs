@@ -13,6 +13,7 @@ import {
   Bell,
   ShoppingCart,
   Store as StoreIcon,
+  CreditCard,
   Play,
   Circle,
   CheckCircle2,
@@ -361,6 +362,7 @@ interface Task {
 /* ------------------------------------------------------------------ */
 const appShortcuts = [
   { id: 'package-manager', label: 'App Store', icon: StoreIcon, appId: 'package-manager', iconBg: 'linear-gradient(135deg, rgba(255,118,22,0.28), rgba(251,146,60,0.18))' },
+  { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard, appId: 'subscriptions', iconBg: 'linear-gradient(135deg, rgba(59,130,246,0.30), rgba(45,212,191,0.22))' },
   { id: 'cargo-tz-ops', label: 'CargoTZ', icon: Truck, appId: 'cargo-tz-ops', iconBg: 'linear-gradient(135deg, rgba(16,185,129,0.36), rgba(5,150,105,0.22))' },
   { id: 'kobe-assistant', label: 'Ask Kobe', icon: Sparkles, appId: 'kobe-assistant', iconBg: 'linear-gradient(135deg, rgba(99,102,241,0.30), rgba(147,51,234,0.22))' },
   { id: 'chat', label: 'Messages', icon: MessageSquare, appId: 'chat', iconBg: 'linear-gradient(135deg, rgba(123,140,222,0.25), rgba(167,139,250,0.20))' },
@@ -392,7 +394,7 @@ export function Desktop() {
     contextMenu,
     setApps,
     setAppEntitlements,
-    installedAppIds,
+    isAppInstalled,
   } = useOSStore();
 
   // Register the full catalogue, then restore only the apps this account has
@@ -518,7 +520,7 @@ export function Desktop() {
   );
 
   const availableShortcuts = appShortcuts.filter((app) =>
-    installedAppIds.includes(app.appId)
+    isAppInstalled(app.appId)
   );
   const filteredApps = availableShortcuts.filter((a) =>
     a.label.toLowerCase().includes(searchQuery.toLowerCase())

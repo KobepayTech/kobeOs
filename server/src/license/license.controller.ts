@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   Post,
   Request,
@@ -14,6 +15,13 @@ import { InitiateLicenseDto } from './dto/initiate-license.dto';
 @Controller('license')
 export class LicenseController {
   constructor(private readonly svc: LicenseService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Get('billing')
+  @Header('Cache-Control', 'no-store')
+  billing(@Request() req: { user: { id: string } }) {
+    return this.svc.getBillingDetails(req.user.id);
+  }
 
   /**
    * Initiate a USSD push payment for an OS license.
