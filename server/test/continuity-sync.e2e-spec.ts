@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
@@ -186,6 +187,93 @@ describe('Continuity sync across two databases (e2e)', () => {
     } finally {
       delete process.env.LALA_CLOUD_BOOKING_ENABLED;
       if (originStopped) await restartOrigin();
+    }
+  });
+
+  it('books through a signed WhatsApp chat and imports the reservation exactly once', async () => {
+    const me = await register(origin, 'whatsapp-lala@e2e.test');
+    const { hotelId, roomId } = await hotelWithRoom(me.token, 'whatsapp-01');
+    await originContinuity.grantRoom(me.id, { hotelId, roomId, fromDate: '2032-08-01', toDate: '2032-08-04' });
+    await originSync.runOnce(transport);
+
+    const vars = {
+      LALA_CLOUD_BOOKING_ENABLED: 'true', LALA_WA_PILOT: 'true', LALA_WA_PHONE_NUMBER_ID: '12345',
+      LALA_WA_ACCESS_TOKEN: 'synthetic-sender-token', LALA_WA_APP_SECRET: 'synthetic-meta-app-secret',
+      LALA_WA_VERIFY_TOKEN: 'verify-test-token-24-characters', LALA_WA_QUOTE_SECRET: 'test-only-quote-signature-key-32-characters',
+      LALA_WA_GRAPH_VERSION: 'v25.0', LALA_WA_TEST_PHONE_NUMBERS: '255700000090,255700000091',
+      LALA_WA_TEST_HOTEL_ID: hotelId,
+    };
+    const old = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+    Object.assign(process.env, vars);
+    const phone = '255700000090';
+    const outgoing: Array<{
+      to: string; text?: { body: string }; interactive?: { action: {
+        sections?: Array<{ rows: Array<{ id: string }> }>; buttons?: Array<{ reply: { id: string } }>;
+      } };
+    }> = [];
+    const realFetch = globalThis.fetch;
+    const mock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (!String(url).startsWith('https://graph.facebook.com/')) return realFetch(url, init);
+      outgoing.push(JSON.parse(String(init?.body)));
+      return new Response('{}', { status: 200 });
+    });
+    const webhook = '/api/lala-whatsapp/webhook';
+    const send = (from: string, event: Record<string, unknown>, signature?: string, phoneId = '12345') => {
+      const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{
+        field: 'messages', value: {
+          messaging_product: 'whatsapp', metadata: { phone_number_id: phoneId },
+          contacts: [{ wa_id: from, profile: { name: 'Test Lala Guest' } }],
+          messages: [{ id: 'test', from, ...event }],
+        },
+      }] }] });
+      return request(cloud.getHttpServer()).post(webhook).type('application/json')
+        .set('x-hub-signature-256', signature ?? `sha256=${createHmac('sha256', vars.LALA_WA_APP_SECRET).update(body).digest('hex')}`)
+        .send(body);
+    };
+    const search = { type: 'text', text: { body: 'BOOK Continuity | 2032-08-01 | 2032-08-04 | 2' } };
+    try {
+      await request(cloud.getHttpServer()).get(webhook)
+        .query({ 'hub.mode': 'subscribe', 'hub.verify_token': vars.LALA_WA_VERIFY_TOKEN, 'hub.challenge': '123456' })
+        .expect(200, '123456');
+      await send(phone, search, 'sha256=invalid').expect(403);
+      await send('255799999999', search).expect(200);
+      await send(phone, search, undefined, '54321').expect(200);
+      expect(outgoing).toHaveLength(0);
+      await send(phone, search).expect(200);
+      const pick = outgoing[0].interactive!.action.sections![0].rows[0].id;
+      await send(phone, { type: 'interactive', interactive: { list_reply: { id: pick } } }).expect(200);
+      const confirm = outgoing[1].interactive!.action.buttons![0].reply.id;
+      expect(confirm.length).toBeLessThanOrEqual(200);
+      const click = { type: 'interactive', interactive: { button_reply: { id: confirm } } };
+      await send('255700000091', click).expect(200);
+      expect(outgoing[2].text?.body).toMatch(/expired/);
+      await send(phone, { ...click, interactive: { button_reply: { id: `${confirm}x` } } }).expect(200);
+      expect(await cloudDs.getRepository(HotelBooking).count()).toBe(0);
+
+      await cloudDs.getRepository(HotelRoom).update(roomId, { rate: 46000 });
+      await send(phone, click).expect(200);
+      expect(outgoing.at(-1)?.text?.body).toMatch(/no longer available/);
+      expect(await cloudDs.getRepository(HotelBooking).count()).toBe(0);
+      await cloudDs.getRepository(HotelRoom).update(roomId, { rate: 45000 });
+
+      await send(phone, click).expect(200);
+      const first = outgoing.at(-1)?.text?.body;
+      expect(first).toMatch(/Test reservation confirmed/);
+      await send(phone, click).expect(200);
+      expect(outgoing.at(-1)?.text?.body).toBe(first);
+      expect(await cloudDs.getRepository(HotelBooking).count()).toBe(1);
+      expect(await originDs.getRepository(HotelBooking).count()).toBe(0);
+      await originSync.runOnce(transport);
+      await originSync.runOnce(transport);
+      const rows = await originDs.getRepository(HotelBooking).find();
+      expect(rows).toHaveLength(1);
+      expect(first).toContain(rows[0].cloudOriginId!);
+    } finally {
+      mock.mockRestore();
+      for (const [key, value] of Object.entries(old)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   });
 

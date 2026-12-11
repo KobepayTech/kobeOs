@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { json, urlencoded, static as expressStatic } from 'express';
+import { static as expressStatic } from 'express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { join, basename, extname } from 'path';
 import { existsSync } from 'fs';
@@ -11,7 +12,7 @@ import { HttpExceptionFilter } from './common/http-exception.filter';
 import { buildOriginPredicate } from './common/cors';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true, rawBody: true });
   const config = app.get(ConfigService);
 
   // A deployed PWA can otherwise remain pinned to an old precache for hours
@@ -46,8 +47,8 @@ async function bootstrap() {
   }
 
   // Allow base64-encoded uploads (camera captures, small file blobs) up to 25 MB.
-  app.use(json({ limit: '25mb' }));
-  app.use(urlencoded({ extended: true, limit: '25mb' }));
+  app.useBodyParser('json', { limit: '25mb' });
+  app.useBodyParser('urlencoded', { extended: true, limit: '25mb' });
 
   // ── Serve the storefront SPA for *.kobeapptz.com ──────────────────────────
   // The wildcard Cloudflare tunnel routes *.kobeapptz.com to this server.
