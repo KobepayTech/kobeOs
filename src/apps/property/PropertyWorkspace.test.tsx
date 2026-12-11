@@ -60,6 +60,17 @@ describe('Property workspace navigation and live-record scope', () => {
     expect(screen.getByRole('heading', { name: 'Set up your first property' })).toBeVisible();
   });
 
+  it('keeps setup usable from the standalone Property web entry', async () => {
+    vi.mocked(api).mockResolvedValue([]);
+    render(<PropEasy />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up property' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add property' });
+    expect(within(dialog).getByLabelText('Property name')).toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close form' }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(vi.mocked(api).mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+  });
+
   it('shows a load error rather than presenting empty ledger totals', async () => {
     vi.mocked(api).mockRejectedValue(new Error('Test unavailable'));
     render(<PropEasy onSetup={() => {}} />);
