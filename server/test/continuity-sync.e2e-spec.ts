@@ -209,14 +209,19 @@ describe('Continuity sync across two databases (e2e)', () => {
     Object.assign(process.env, vars);
     const phone = '255700000090';
     const outgoing: Array<{
-      to: string; text?: { body: string }; interactive?: { action: {
+      to?: string; recipient?: string; text?: { body: string }; interactive?: { type?: string; action: {
         sections?: Array<{ rows: Array<{ id: string }> }>; buttons?: Array<{ reply: { id: string } }>;
       } };
     }> = [];
     const realFetch = globalThis.fetch;
+    let failNextReply = false;
     const mock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       if (!String(url).startsWith('https://graph.facebook.com/')) return realFetch(url, init);
       outgoing.push(JSON.parse(String(init?.body)));
+      if (failNextReply) {
+        failNextReply = false;
+        return new Response('{}', { status: 503 });
+      }
       return new Response('{}', { status: 200 });
     });
     const webhook = '/api/lala-whatsapp/webhook';
@@ -258,7 +263,9 @@ describe('Continuity sync across two databases (e2e)', () => {
       expect(await cloudDs.getRepository(HotelBooking).count()).toBe(0);
       await cloudDs.getRepository(HotelRoom).update(roomId, { rate: 45000 });
 
-      await send(phone, click).expect(200);
+      failNextReply = true;
+      await send(phone, click).expect(503); // delivery failed after the booking committed
+      expect(await cloudDs.getRepository(HotelBooking).count()).toBe(1);
       const first = outgoing.at(-1)?.text?.body;
       expect(first).toMatch(/Test reservation confirmed/);
       await send(phone, click).expect(200);
@@ -283,12 +290,22 @@ describe('Continuity sync across two databases (e2e)', () => {
       process.env.LALA_WA_LIVE_HOTEL_IDS = liveHotel.hotelId;
       await send(customer, search).expect(503); // pilot and live simultaneously
       process.env.LALA_WA_PILOT = 'false';
-      await send(customer, search).expect(200);
+      const from_user_id = 'TZ.Synthetic1234';
+      await send('', { ...search, from_user_id }).expect(200);
+      expect(outgoing.at(-1)?.recipient).toBe(from_user_id);
+      expect(outgoing.at(-1)?.to).toBeUndefined();
+      expect(outgoing.at(-1)?.interactive?.type).toBe('request_contact_info');
+      const replyCount = outgoing.length;
+      await send('', { type: 'contacts', from_user_id, contacts: [{ origin: 'other', phones: [{ wa_id: customer }] }] }).expect(200);
+      expect(outgoing).toHaveLength(replyCount);
+      await send('', { type: 'contacts', from_user_id, contacts: [{ origin: 'contact_request', phones: [{ wa_id: customer }] }] }).expect(200);
+      expect(outgoing.at(-1)?.text?.body).toMatch(/send a new BOOK search/i);
+      await send(customer, { ...search, from_user_id }).expect(200);
       const options = outgoing.at(-1)!.interactive!.action.sections![0].rows;
       expect(options).toHaveLength(1);
-      await send(customer, { type: 'interactive', interactive: { list_reply: { id: options[0].id } } }).expect(200);
+      await send(customer, { type: 'interactive', from_user_id, interactive: { list_reply: { id: options[0].id } } }).expect(200);
       const liveConfirm = outgoing.at(-1)!.interactive!.action.buttons![0].reply.id;
-      await send(customer, { type: 'interactive', interactive: { button_reply: { id: liveConfirm } } }).expect(200);
+      await send(customer, { type: 'interactive', from_user_id, interactive: { button_reply: { id: liveConfirm } } }).expect(200);
       expect(outgoing.at(-1)?.text?.body).toMatch(/^Reservation confirmed:/);
       expect(await cloudDs.getRepository(HotelBooking).countBy({ roomId: liveHotel.roomId })).toBe(1);
 

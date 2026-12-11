@@ -13,14 +13,16 @@ type Search = { destination: string; checkIn: string; checkOut: string; guests: 
 type Quote = Pick<Search, 'checkIn' | 'checkOut' | 'guests'> & {
   hotelId: string; roomId: string; rate: number; currency: string; expires: number;
 };
-type Message = { from?: string; type?: string; text?: { body?: string }; interactive?: {
+type Message = { from?: string; from_user_id?: string; type?: string; text?: { body?: string }; contacts?: Array<{ origin?: string; phones?: Array<{ wa_id?: string }> }>; interactive?: {
   list_reply?: { id?: string }; button_reply?: { id?: string };
 } };
 type Callback = { object?: string; entry?: Array<{ changes?: Array<{ field?: string; value?: {
   messaging_product?: string; metadata?: { phone_number_id?: string };
-  contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>; messages?: Message[];
+  contacts?: Array<{ wa_id?: string; user_id?: string; profile?: { name?: string } }>; messages?: Message[];
 } }> }> };
 const day = 86_400_000;
+const phoneNumber = /^[1-9]\d{9,14}$/;
+const businessUserId = /^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const equal = (a: string, b: string) => {
   const left = Buffer.from(a);
@@ -96,15 +98,30 @@ export class LalaWhatsAppService {
         if (change.field !== 'messages' || payload?.messaging_product !== 'whatsapp' ||
             payload.metadata?.phone_number_id !== config.numberId) continue;
         for (const message of payload.messages ?? []) {
-          const from = message.from;
-          if (!from || !/^[1-9]\d{9,14}$/.test(from) || (!config.live && !config.allowed.has(from))) continue;
-          const name = payload.contacts?.find(c => c.wa_id === from)?.profile?.name || 'WhatsApp guest';
-          const response = await this.handle(message, from, name, config);
+          const phone = phoneNumber.test(message.from ?? '') ? message.from : undefined;
+          const userId = businessUserId.test(message.from_user_id ?? '') ? message.from_user_id : undefined;
+          if ((!phone && !userId) || (!config.live && (!phone || !config.allowed.has(phone)))) continue;
+          if (isOptOut(message.text?.body ?? '')) continue;
+          const name = payload.contacts?.find(c => (userId && c.user_id === userId) || (phone && c.wa_id === phone))?.profile?.name || 'WhatsApp guest';
+          // Do not trust a typed phone number or a manually shared contact card.
+          // Meta's contact book supplies the phone in subsequent callbacks after
+          // the guest uses the native request_contact_info button.
+          const sharedOwnPhone = message.type === 'contacts' &&
+            message.contacts?.some(c => c.origin === 'contact_request' && c.phones?.some(p => phoneNumber.test(p.wa_id ?? '')));
+          const response = sharedOwnPhone ? this.text('Thanks. Send a new BOOK search to continue.')
+            : !phone && userId && (message.type === 'text' || message.type === 'interactive') ? {
+              type: 'interactive', interactive: {
+                type: 'request_contact_info',
+                body: { text: 'Share your WhatsApp number so the hotel can contact you about your reservation.' },
+                action: { name: 'request_contact_info' },
+              },
+            }
+            : phone ? await this.handle(message, phone, userId ?? phone, name, config) : undefined;
           if (response) {
             const reply = await fetch(`https://graph.facebook.com/${config.version}/${config.numberId}/messages`, {
               method: 'POST', signal: AbortSignal.timeout(8000),
               headers: { Authorization: `Bearer ${config.access}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: from, ...response }),
+              body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...(userId ? { recipient: userId } : { to: phone }), ...response }),
             });
             if (!reply.ok) throw new ServiceUnavailableException('WhatsApp reply was not delivered');
           }
@@ -116,12 +133,11 @@ export class LalaWhatsAppService {
 
   private text(body: string) { return { type: 'text', text: { body } }; }
 
-  private async handle(message: Message, from: string, name: string, config: ReturnType<LalaWhatsAppService['config']>) {
+  private async handle(message: Message, from: string, senderId: string, name: string, config: ReturnType<LalaWhatsAppService['config']>) {
     const body = message.text?.body?.trim() ?? '';
     const label = config.live ? '' : 'Test ';
-    const quoteScope = `${config.live ? 'live' : 'test'}:${config.numberId}:${from}`;
+    const quoteScope = `${config.live ? 'live' : 'test'}:${config.numberId}:${senderId}:${from}`;
     const instructions = config.live ? help : help.replace('Lala booking', 'Lala test booking');
-    if (isOptOut(body)) return;
     const selected = message.interactive?.list_reply?.id;
     const confirmed = message.interactive?.button_reply?.id;
     if (message.type === 'interactive' && (selected || confirmed)) {

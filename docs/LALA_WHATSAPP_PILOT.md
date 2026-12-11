@@ -54,3 +54,9 @@ approved hotel, then test the signed provider callback and inbound read-only
 search with a controlled sender; do not create a real reservation for a
 verification unless separately authorized. Disabling the live switch stops
 new WhatsApp bookings without touching outstanding HotelOS imports.
+
+For users who hide their number behind a WhatsApp username, verify Meta's
+business-scoped ID delivery and native contact sharing on a real controlled
+handset. The bot replies to the business-scoped ID and asks for native contact
+sharing; it won't accept typed numbers or forwarded contacts as verification.
+Meta's contact book must include the phone on subsequent booking callbacks.
