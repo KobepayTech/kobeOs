@@ -17,5 +17,29 @@ describe('Property intelligence interface',()=>{
     const call=vi.mocked(api).mock.calls.find(([path])=>path==='/property/intelligence/actions');
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({kind:'layout',approved:true,payload:{unitId:'unit',floor:'Ground',corridor:'Main corridor',position:0}});
   });
+  it('reviews the exact rent SMS before the separate approval sends it', async () => {
+    const previewPath = '/property/intelligence/reminders/charge/preview';
+    const sendPath = '/property/intelligence/reminders/charge/send';
+    vi.mocked(api).mockImplementation(async path => {
+      if (path === '/property/documents') return [];
+      if (path === previewPath) return { chargeId: 'charge', tenantName: 'Sample tenant', phone: '+255712345678',
+        propertyName: 'Sample building', message: 'Sample rent SMS', fingerprint: 'reviewed', providerConfigured: true, alreadyAttempted: false } as never;
+      if (path === sendPath) return { status: 'accepted' } as never;
+      return { ...data, tenants: [{ id: 'guest', name: 'Sample tenant' }],
+        charges: [{ id: 'charge', tenantId: 'guest', status: 'open', amount: 50000, amountPaid: 0, dueDate: '2025-01-01', period: '2025-01' }] } as never;
+    });
+    render(<PropertyIntelligence propertyId="property" onChanged={async () => {}} />);
+    await screen.findByText('Earned rent');
+    fireEvent.click(screen.getByText('tenants'));
+    fireEvent.change(screen.getByLabelText('Rent invoice'), { target: { value: 'charge' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review SMS' }));
+    await screen.findByText('Sample rent SMS');
+    expect(vi.mocked(api).mock.calls.some(([path]) => path === sendPath)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and send SMS' }));
+    await screen.findByRole('status');
+    expect(screen.getByRole('status')).toHaveTextContent('Delivery to the phone is not yet confirmed');
+    const call = vi.mocked(api).mock.calls.find(([path]) => path === sendPath);
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ approved: true, fingerprint: 'reviewed' });
+  });
   it('reports a backend failure instead of showing a success',async()=>{vi.mocked(api).mockRejectedValue(new Error('Database unavailable'));render(<PropertyIntelligence propertyId="property" onChanged={async()=>{}}/>);expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');});
 });

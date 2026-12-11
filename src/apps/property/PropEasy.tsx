@@ -1,4 +1,5 @@
 import { useKobeCopy } from '@/lib/kobe-language';
+import PrintRentOrderControl from '../property-payments/PrintRentOrderControl';
 import PropertyIntelligence from './PropertyIntelligence';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -307,6 +308,8 @@ function Payments({ rows, tenantById, unitById }: { rows: PaymentRow[]; tenantBy
 function CreateModal({ mode, properties, units, tenants, selectedPropertyId, onClose, onSaved }: { mode: 'property' | 'unit' | 'tenant' | 'payment'; properties: PropertyRow[]; units: UnitRow[]; tenants: TenantRow[]; selectedPropertyId: string; onClose: () => void; onSaved: () => Promise<void> }) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [paymentKey] = useState(() => crypto.randomUUID());
+  const [slip, setSlip] = useState<{ id: string; code: string; status: string; invoiceReference: string; chargeId: string } | null>(null);
+  const [slipError, setSlipError] = useState('');
   const [charges, setCharges] = useState<Array<{ id: string; tenantId: string; unitId: string; period: string; amount: number; amountPaid: number; status: string }>>([]);
   useEffect(() => {
     if (mode === 'payment') void api<typeof charges>('/property/rent-charges', { offlineFallback: false }).then(setCharges).catch((e) => setError(e.message));
@@ -329,6 +332,19 @@ function CreateModal({ mode, properties, units, tenants, selectedPropertyId, onC
   const set = (key: string, value: string) => setForm((f) => ({ ...f, [key]: value }));
   const openCharges = charges.filter(charge => !['paid', 'waived'].includes(charge.status));
   const selectedCharge = openCharges.find(charge => charge.id === form.chargeId);
+  const selectedChargeId = selectedCharge?.id;
+  useEffect(() => {
+    setSlip(null); setSlipError('');
+    if (mode !== 'payment' || !selectedChargeId) return;
+    const controller = new AbortController();
+    void api<NonNullable<typeof slip>>(`/property/payment-orders/prepare/${selectedChargeId}`, {
+      method: 'POST', offlineFallback: false, signal: controller.signal,
+    }).then(order => { if (!controller.signal.aborted) setSlip(order); }).catch(reason => {
+      if (!controller.signal.aborted) setSlipError(reason instanceof Error ? reason.message : 'Could not prepare collection slip.');
+    });
+    return () => controller.abort();
+  }, [mode, selectedChargeId]);
+
   return <div className="fixed inset-0 z-50 bg-black/45 grid place-items-center p-4" onMouseDown={onClose}><div onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={mode === 'payment' ? 'Record payment' : `Add ${mode}`} className="property-editor w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 shadow-xl"><div className="flex items-center"><h2 className="font-black capitalize">Add {mode}</h2><button type="button" aria-label="Close form" onClick={onClose} className="ml-auto"><X aria-hidden="true" className="h-5 w-5" /></button></div><div className="mt-4 grid gap-3">{mode === 'property' && <><Field label="Property name"><input className="control-light" value={form.name || ''} onChange={(e) => set('name', e.target.value)} /></Field><Field label="Address"><input className="control-light" value={form.address || ''} onChange={(e) => set('address', e.target.value)} /></Field><div className="grid grid-cols-2 gap-3"><Field label="City"><input className="control-light" value={form.city || ''} onChange={(e) => set('city', e.target.value)} /></Field><Field label="Type"><select className="control-light" value={form.type || 'residential'} onChange={(e) => set('type', e.target.value)}><option value="residential">Residential</option><option value="commercial">Commercial</option><option value="mixed">Mixed</option></select></Field></div>{(form.type === 'commercial' || form.type === 'mixed') && <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-[11px] leading-relaxed text-emerald-800"><b>Marketplace included.</b> KobeOS will automatically create a public property website, permanent Shop IDs and claimable storefronts as you add units.</div>}</>}{mode === 'unit' && <><Field label="Property"><select className="control-light" value={form.propertyId || ''} onChange={(e) => set('propertyId', e.target.value)}>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field><div className="grid grid-cols-2 gap-3"><Field label="Unit number"><input className="control-light" value={form.unitNumber || ''} onChange={(e) => set('unitNumber', e.target.value)} /></Field><Field label="Type"><input className="control-light" value={form.unitType || ''} onChange={(e) => set('unitType', e.target.value)} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Rent amount"><input type="number" className="control-light" value={form.rentAmount || ''} onChange={(e) => set('rentAmount', e.target.value)} /></Field><Field label="Currency"><input className="control-light" value={form.currency || 'TZS'} onChange={(e) => set('currency', e.target.value.toUpperCase())} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Floor"><input className="control-light" value={form.floor || ''} onChange={(e) => set('floor', e.target.value)} /></Field><Field label="Status"><select className="control-light" value={form.status || 'vacant'} onChange={(e) => set('status', e.target.value)}>{['vacant','occupied','turnover','maintenance','unavailable'].map((v) => <option key={v}>{v}</option>)}</select></Field></div></>}{mode === 'tenant' && <><Field label="Unit"><select className="control-light" value={form.unitId || ''} onChange={(e) => set('unitId', e.target.value)}><option value="">Unassigned</option>{units.map((u) => <option key={u.id} value={u.id}>{properties.find((p) => p.id === u.propertyId)?.name} · {u.unitNumber}</option>)}</select></Field><Field label="Tenant name"><input className="control-light" value={form.name || ''} onChange={(e) => set('name', e.target.value)} /></Field><div className="grid grid-cols-2 gap-3"><Field label="Phone"><input className="control-light" value={form.phone || ''} onChange={(e) => set('phone', e.target.value)} /></Field><Field label="Email"><input className="control-light" value={form.email || ''} onChange={(e) => set('email', e.target.value)} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Lease start"><input type="date" className="control-light" value={form.leaseStart || ''} onChange={(e) => set('leaseStart', e.target.value)} /></Field><Field label="Lease end"><input type="date" className="control-light" value={form.leaseEnd || ''} onChange={(e) => set('leaseEnd', e.target.value)} /></Field></div></>}{mode === 'payment' && <>
   <Field label="Rent charge">
     <select className="control-light" value={form.chargeId || ''} onChange={event => {
@@ -345,6 +361,15 @@ function CreateModal({ mode, properties, units, tenants, selectedPropertyId, onC
   </Field>
   {!openCharges.length && <p className="text-xs text-slate-600">Create a lease, then generate rent charges in Arrears.</p>}
   {selectedCharge && <>
+    {slipError && <p role="status" className="text-xs text-amber-800">{slipError}</p>}
+    {slip && slip.chargeId === selectedCharge.id && (slip.status === 'CREATED' || slip.status === 'ACTIVE') && <PrintRentOrderControl
+      key={slip.id} code={slip.code} tenant={tenants.find(t => t.id === selectedCharge.tenantId)?.name || ''}
+      unit={units.find(u => u.id === selectedCharge.unitId)?.unitNumber || ''} invoiceReference={slip.invoiceReference}
+      active={slip.status === 'ACTIVE'} qrValue={`https://pay.kobeapptz.com/${encodeURIComponent(slip.code)}`}
+      onConfirm={async () => {
+        const updated = await api<NonNullable<typeof slip>>(`/property/payment-orders/${slip.id}/printed`, { method: 'POST', offlineFallback: false });
+        setSlip(current => current?.id === slip.id ? updated : current);
+      }} />}
     <div className="grid grid-cols-2 gap-3">
       <Field label="Amount"><input type="number" min="0.01" step="0.01" className="control-light" value={form.amount || ''} onChange={event => set('amount', event.target.value)} /></Field>
       <Field label="Paid date"><input type="date" className="control-light" value={form.paidAt || ''} onChange={event => set('paidAt', event.target.value)} /></Field>
