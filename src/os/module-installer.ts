@@ -25,7 +25,7 @@ export interface ModuleProgress {
 const STORAGE_KEY = 'kobeos-module-install-state-v1';
 const CHANGE_EVENT = 'kobeos:modules-changed';
 const CORE_APPS = new Set([
-  'file-manager', 'settings', 'system-settings', 'package-manager', 'app-store',
+  'file-manager', 'settings', 'system-settings', 'package-manager', 'app-store', 'subscriptions',
   'terminal', 'browser', 'kobe-assistant', 'kobe-home', 'cargo-tz-ops',
 ]);
 
