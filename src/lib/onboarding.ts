@@ -26,25 +26,28 @@ export const STEP_COPY: Record<Exclude<OnboardingStep, 'COMPLETED'>, {
   detail: string;
   action: string;
   /** Desktop route the action opens. */
-  href: string;
+  href?: string;
+  sw: { title: string; detail: string; action: string };
 }> = {
   PROFILE_CREATION: {
     title: 'Add your name',
     detail: 'So receipts, reports and messages show who they came from.',
     action: 'Open settings',
     href: '/settings',
+    sw: { title: 'Ongeza jina lako', detail: 'Jina lako litaonekana kwenye stakabadhi, ripoti na ujumbe.', action: 'Fungua mipangilio' },
   },
   BUSINESS_SETUP: {
     title: 'Name your business',
     detail: 'Used on your storefront, receipts and invoices.',
-    action: 'Open store settings',
-    href: '/store',
+    action: 'Open business setup',
+    sw: { title: 'Ipe biashara yako jina', detail: 'Jina litatumika kwenye duka lako, stakabadhi na ankara.', action: 'Anza kuandaa biashara' },
   },
   APPS_INSTALLATION: {
     title: 'Install the apps you need',
-    detail: 'KobeOS ships around thirty — install only the ones you use.',
+    detail: 'Choose only the apps you need for your work.',
     action: 'Open App Store',
     href: '/store',
+    sw: { title: 'Sakinisha programu unazohitaji', detail: 'Chagua programu muhimu kwa kazi yako.', action: 'Fungua duka la programu' },
   },
 };
 

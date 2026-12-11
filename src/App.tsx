@@ -11,7 +11,6 @@ import { Desktop } from '@/os/Desktop';
 /* Auth & shared chrome */
 import LoginScreen from '@/components/LoginScreen';
 import LiveModeBanner from '@/components/LiveModeBanner';
-import OnboardingChecklist from '@/components/OnboardingChecklist';
 import { fetchOnboarding } from '@/lib/onboarding';
 import { ShopSwitcher } from '@/components/ShopSwitcher';
 
@@ -128,6 +127,11 @@ function StandaloneAppStore() {
   return <AppStore onAppOpened={() => navigate('/', { replace: true })} />;
 }
 
+function DesktopWorkspace({ user }: { user: AuthUser }) {
+  const navigate = useNavigate();
+  return <Desktop key={user.id} ownerId={user.id} displayName={user.displayName} onSetupNavigate={navigate} />;
+}
+
 export default function App() {
   const systemMode = useSystemMode();
   const language = useKobeLanguage();
@@ -227,16 +231,7 @@ export default function App() {
         {/* Root route renders the full OS desktop environment */}
         <Route
           path="/"
-          element={
-            <div className="relative w-screen h-screen overflow-hidden">
-              <Desktop />
-              <div className="pointer-events-none fixed bottom-16 right-3 z-40">
-                <div className="pointer-events-auto">
-                  <OnboardingChecklist />
-                </div>
-              </div>
-            </div>
-          }
+          element={<DesktopWorkspace key={user.id} user={user} />}
         />
 
         {/* Direct-access routes — rendered outside the OS window manager */}

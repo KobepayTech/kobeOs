@@ -58,6 +58,12 @@ const control =
 const button =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 font-semibold text-slate-950 disabled:opacity-40";
 
+const OPEN_BUSINESS_SETUP = 'kobeos:open-business-setup';
+
+export function openBusinessSetup() {
+  window.dispatchEvent(new Event(OPEN_BUSINESS_SETUP));
+}
+
 export default function GuidedBusinessSetup({
   firstRun = false,
   onComplete,
@@ -137,12 +143,9 @@ export default function GuidedBusinessSetup({
             setHasInstallAnswers(true);
           }
         }
-        // Offer setup on first authenticated launch without blocking the desktop.
-        if (
-          firstRun ||
-          (!saved?.completed && !sessionStorage.getItem("kobe-guided-later"))
-        )
-          setOpen(true);
+        // The desktop is an explicit escape hatch. Never reopen the wizard
+        // there without a user action, including after restarting the app.
+        if (firstRun) setOpen(true);
       })
       .catch(() => {
         if (alive && firstRun) setOpen(true);
@@ -150,6 +153,13 @@ export default function GuidedBusinessSetup({
     return () => {
       alive = false;
     };
+  }, [firstRun]);
+
+  useEffect(() => {
+    if (firstRun) return;
+    const openSetup = () => setOpen(true);
+    window.addEventListener(OPEN_BUSINESS_SETUP, openSetup);
+    return () => window.removeEventListener(OPEN_BUSINESS_SETUP, openSetup);
   }, [firstRun]);
 
   useEffect(() => {
@@ -558,8 +568,6 @@ export default function GuidedBusinessSetup({
     );
   };
   const close = (completed = false) => {
-    try { sessionStorage.setItem("kobe-guided-later", "1"); }
-    catch { /* opening the desktop should not depend on browser storage */ }
     setOpen(false);
     if (standalone) {
       setStandalone(null);
@@ -578,14 +586,6 @@ export default function GuidedBusinessSetup({
           <button type="button" className="rounded-xl border px-4 py-2" onClick={() => close()}>{t("Open desktop now", "Fungua eneo kazi sasa")}</button>
         </section>
       </main>}
-      {!firstRun && (
-        <button
-          className="fixed bottom-20 left-4 z-40 flex items-center gap-2 rounded-full bg-slate-950 px-4 py-3 text-sm text-emerald-300 shadow-xl"
-          onClick={() => setOpen(true)}
-        >
-          <Sparkles size={18} /> AI business setup
-        </button>
-      )}
       {open && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/80 p-3 backdrop-blur-sm">
           <section
