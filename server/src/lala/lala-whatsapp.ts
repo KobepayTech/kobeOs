@@ -6,6 +6,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import { Public } from '../common/public.decorator';
 import { isOptOut } from '../whatsapp/whatsapp.parser';
+import { LalaWhatsAppOnboarding } from './lala-whatsapp-onboarding';
 import { LalaService } from './lala.service';
 
 type Row = { id: string; title: string; description: string };
@@ -16,10 +17,14 @@ type Quote = Pick<Search, 'checkIn' | 'checkOut' | 'guests'> & {
 type Message = { from?: string; from_user_id?: string; type?: string; text?: { body?: string }; contacts?: Array<{ origin?: string; phones?: Array<{ wa_id?: string }> }>; interactive?: {
   list_reply?: { id?: string }; button_reply?: { id?: string };
 } };
-type Callback = { object?: string; entry?: Array<{ changes?: Array<{ field?: string; value?: {
+type Callback = { object?: string; entry?: Array<{ id?: string; changes?: Array<{ field?: string; value?: {
   messaging_product?: string; metadata?: { phone_number_id?: string };
   contacts?: Array<{ wa_id?: string; user_id?: string; profile?: { name?: string } }>; messages?: Message[];
 } }> }> };
+type BotConfig = {
+  numberId: string; access: string; version: string; allowed: Set<string>;
+  hotels: Set<string>; live: boolean; quoteSecret: string;
+};
 const day = 86_400_000;
 const phoneNumber = /^[1-9]\d{9,14}$/;
 const businessUserId = /^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/;
@@ -38,7 +43,7 @@ const help = 'Lala booking. To find rooms, send:\nBOOK Dar es Salaam | YYYY-MM-D
 
 @Injectable()
 export class LalaWhatsAppService {
-  constructor(private readonly lala: LalaService) {}
+  constructor(private readonly lala: LalaService, private readonly onboarding: LalaWhatsAppOnboarding) {}
 
   private config() {
     const {
@@ -61,8 +66,8 @@ export class LalaWhatsAppService {
     return { numberId, access, appSecret, verify, quoteSecret, version, allowed, hotels, live };
   }
 
-  verify(mode = '', token = '', challenge = '') {
-    if (mode !== 'subscribe' || !equal(token, this.config().verify) || !/^\d{1,64}$/.test(challenge)) {
+  verify(mode = '', token = '', challenge = '', expected = this.config().verify) {
+    if (mode !== 'subscribe' || !equal(token, expected) || !/^\d{1,64}$/.test(challenge)) {
       throw new ForbiddenException();
     }
     return challenge;
@@ -87,7 +92,29 @@ export class LalaWhatsAppService {
 
   async receive(raw: Buffer | undefined, signature = '') {
     const config = this.config();
-    if (!raw || !equal(signature, `sha256=${createHmac('sha256', config.appSecret).update(raw).digest('hex')}`)) {
+    return this.receiveRouted(raw, signature, config.appSecret, async (numberId) =>
+      numberId === config.numberId ? config : null);
+  }
+
+  async verifyEmbedded(mode: string, token: string, challenge: string) {
+    const config = await this.onboarding.requireConfig();
+    return this.verify(mode, token, challenge, config.verify);
+  }
+
+  async receiveEmbedded(raw: Buffer | undefined, signature = '') {
+    const app = await this.onboarding.requireConfig();
+    return this.receiveRouted(raw, signature, app.appSecret, async (numberId, wabaId) => {
+      const connection = await this.onboarding.route(wabaId, numberId, app.key);
+      return connection ? { numberId, access: connection.access, version: app.version, allowed: new Set(),
+        hotels: new Set([connection.hotelId]), live: true, quoteSecret: app.quoteSecret } : null;
+    });
+  }
+
+  private async receiveRouted(
+    raw: Buffer | undefined, signature: string, appSecret: string,
+    resolve: (numberId: string, wabaId: string) => Promise<BotConfig | null>,
+  ) {
+    if (!raw || !equal(signature, `sha256=${createHmac('sha256', appSecret).update(raw).digest('hex')}`)) {
       throw new ForbiddenException();
     }
     const body = JSON.parse(raw.toString('utf8')) as Callback;
@@ -95,9 +122,12 @@ export class LalaWhatsAppService {
     for (const entry of body.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const payload = change.value;
-        if (change.field !== 'messages' || payload?.messaging_product !== 'whatsapp' ||
-            payload.metadata?.phone_number_id !== config.numberId) continue;
-        for (const message of payload.messages ?? []) {
+        const numberId = payload?.metadata?.phone_number_id;
+        if (change.field !== 'messages' || payload?.messaging_product !== 'whatsapp' || !numberId ||
+            !payload.messages?.length) continue;
+        const config = await resolve(numberId, entry.id ?? '');
+        if (!config) continue;
+        for (const message of payload.messages) {
           const phone = phoneNumber.test(message.from ?? '') ? message.from : undefined;
           const userId = businessUserId.test(message.from_user_id ?? '') ? message.from_user_id : undefined;
           if ((!phone && !userId) || (!config.live && (!phone || !config.allowed.has(phone)))) continue;
@@ -133,7 +163,7 @@ export class LalaWhatsAppService {
 
   private text(body: string) { return { type: 'text', text: { body } }; }
 
-  private async handle(message: Message, from: string, senderId: string, name: string, config: ReturnType<LalaWhatsAppService['config']>) {
+  private async handle(message: Message, from: string, senderId: string, name: string, config: BotConfig) {
     const body = message.text?.body?.trim() ?? '';
     const label = config.live ? '' : 'Test ';
     const quoteScope = `${config.live ? 'live' : 'test'}:${config.numberId}:${senderId}:${from}`;
@@ -217,6 +247,17 @@ export class LalaWhatsAppController {
   @Get()
   verify(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     return this.pilot.verify(mode, token, challenge);
+  }
+
+  @Get('embedded')
+  verifyEmbedded(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
+    return this.pilot.verifyEmbedded(mode, token, challenge);
+  }
+
+  @Post('embedded')
+  @HttpCode(200)
+  receiveEmbedded(@Req() req: RawBodyRequest<Request>, @Headers('x-hub-signature-256') signature?: string) {
+    return this.pilot.receiveEmbedded(req.rawBody, signature);
   }
 
   @Post()

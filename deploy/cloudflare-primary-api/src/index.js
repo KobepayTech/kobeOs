@@ -45,6 +45,9 @@ const OPTIONAL_CONTAINER_ENV = [
   'LICENSE_HMAC_SECRET',
   'LALA_CLOUD_BOOKING_ENABLED',
   'LALA_WA_LIVE',
+  'LALA_WA_SELF_SERVE_ENABLED',
+  'LALA_WA_SIGNUP_APP_ID',
+  'LALA_WA_SIGNUP_CONFIG_ID',
   'LALA_WA_LIVE_HOTEL_IDS',
   'LALA_WA_PILOT',
   'LALA_WA_TEST_HOTEL_ID',
@@ -226,7 +229,8 @@ async function maybeFallbackRead(request, env, reason) {
   const { pathname } = new URL(request.url);
   if (pathname === '/api/lala-whatsapp' || pathname.startsWith('/api/lala-whatsapp/')) return null;
   if (String(env.LALA_CLOUD_BOOKING_ENABLED) === 'true'
-    && (pathname.startsWith('/api/lala-public/') || pathname.startsWith('/api/continuity/'))) {
+    && (pathname.startsWith('/api/lala-public/') || pathname.startsWith('/api/continuity/')
+      || /^\/api\/lala\/hotels\/[^/]+\/whatsapp(?:\/|$)/.test(pathname))) {
     return null;
   }
 
