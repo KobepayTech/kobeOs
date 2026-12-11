@@ -4,6 +4,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { DeepPartial, Repository } from 'typeorm';
 import { Property, PropertyUnit, RentCharge, RentPayment, Tenant } from './property.entity';
+import { prepareRentOrder, currentRentOrder } from './property-rent-order-state';
 import { OwnedCrudService } from '../common/owned.service';
 import { CommerceService } from '../commerce/commerce.service';
 
@@ -114,10 +115,14 @@ export class RentPaymentsService extends OwnedCrudService<RentPayment> {
       }
       if (charge.status === 'waived') throw new BadRequestException('Cannot pay a waived charge.');
       if (amount > numeric(charge.amount) - numeric(charge.amountPaid)) throw new BadRequestException('Payment exceeds this charge’s outstanding balance.');
+      const previousOrder = await currentRentOrder(tx, charge);
       const payment = await payments.save(payments.create({ ...data, ownerId, chargeId: charge.id, currency: unit.currency, forMonth: new Date(`${charge.period}-01T00:00:00Z`) }));
       charge.amountPaid = Math.round((numeric(charge.amountPaid) + amount) * 10000) / 10000;
       charge.status = resolveChargeStatus(charge);
       await charges.save(charge);
+      if (previousOrder && charge.status === 'partial') {
+        await prepareRentOrder(tx, charge, unit.currency, previousOrder);
+      }
       return payment;
     });
   }

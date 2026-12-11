@@ -58,6 +58,16 @@ export class PropertyPaymentOrderController {
     return this.service.createOrder(ownerId, dto);
   }
 
+  @Post('prepare/:chargeId')
+  prepare(@CurrentUser('id') ownerId: string, @Param('chargeId', ParseUUIDPipe) chargeId: string) {
+    return this.service.prepareForCharge(ownerId, chargeId);
+  }
+
+  @Post(':id/printed')
+  printed(@CurrentUser('id') ownerId: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.confirmPrinted(ownerId, id);
+  }
+
   @Delete(':id')
   cancel(
     @CurrentUser('id') ownerId: string,

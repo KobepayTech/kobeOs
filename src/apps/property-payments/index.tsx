@@ -1,3 +1,4 @@
+import PrintRentOrderControl from './PrintRentOrderControl';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -18,7 +19,6 @@ import {
   UserRound,
   XCircle,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import { cloudApi as api } from '@/lib/api';
 
 type View = 'orders' | 'partners' | 'reconciliation';
@@ -84,7 +84,9 @@ export default function PropertyPaymentsApp() {
         api<Charge[]>('/property/rent-charges'),
         api<Reconciliation>('/property/payment-orders/reconciliation/report'),
       ]);
-      setOrders(Array.isArray(orderRows) ? orderRows : []);
+      const fetchedOrders = Array.isArray(orderRows) ? orderRows : [];
+      setOrders(fetchedOrders);
+      setSelected(current => current ? fetchedOrders.find(order => order.id === current.id) ?? current : null);
       setPartners(Array.isArray(partnerRows) ? partnerRows : []);
       setTenants(Array.isArray(tenantRows) ? tenantRows : []);
       setUnits(Array.isArray(unitRows) ? unitRows : []);
@@ -132,6 +134,12 @@ export default function PropertyPaymentsApp() {
       if (selected?.id === order.id) setSelected(null);
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not cancel order.'); }
+  };
+
+  const confirmPrinted = async (order: PaymentOrder) => {
+    const updated = await api<PaymentOrder>(`/property/payment-orders/${order.id}/printed`, { method: 'POST', offlineFallback: false });
+    setSelected(current => current?.id === order.id ? { ...current, status: updated.status } : current);
+    await load();
   };
 
   const issueBalanceCode = async (order: PaymentOrder) => {
@@ -186,10 +194,10 @@ export default function PropertyPaymentsApp() {
             <div className="space-y-3">
               {selected?.status === 'PARTIALLY_PAID' && (
                 <button disabled={saving} onClick={() => void issueBalanceCode(selected)} className="w-full rounded-xl bg-blue-700 px-4 py-2 font-bold text-white disabled:opacity-50">
-                  Issue new balance code
+                  Open balance code
                 </button>
               )}
-              <OrderDetail order={selected} onCancel={cancel} />
+              <OrderDetail key={selected?.id} order={selected} onCancel={cancel} onPrinted={confirmPrinted} />
             </div>
           </div>
         )}
@@ -239,10 +247,12 @@ function PartnerForm({ saving, onClose, onSave }: { saving: boolean; onClose: ()
   return <Modal title="Register bank or agent" subtitle="The partner receives a code and PIN for the secure collection web app." onClose={onClose}><form onSubmit={submit} className="space-y-3"><label><span className={label}>Name</span><input name="name" required className={input} placeholder="Kobe Bank Kariakoo" /></label><div className="grid grid-cols-2 gap-3"><label><span className={label}>Type</span><select name="type" className={input}><option value="BANK">Bank</option><option value="AGENT">Agent</option></select></label><label><span className={label}>Partner code</span><input name="partnerCode" required className={`${input} font-mono uppercase`} placeholder="BANK-DAR-01" /></label></div><div className="grid grid-cols-2 gap-3"><label><span className={label}>Initial PIN</span><input name="pin" type="password" minLength={4} required className={input} /></label><label><span className={label}>Commission %</span><input name="commissionPct" type="number" min="0" max="100" step="0.01" defaultValue="0" className={input} /></label></div><div className="grid grid-cols-2 gap-3"><label><span className={label}>Phone</span><input name="phone" className={input} /></label><label><span className={label}>Branch / area</span><input name="branch" className={input} /></label></div><button disabled={saving} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 font-extrabold text-white disabled:opacity-40">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}Register partner</button></form></Modal>;
 }
 
-function OrderDetail({ order, onCancel }: { order: PaymentOrder | null; onCancel: (order: PaymentOrder) => Promise<void> }) {
+function OrderDetail({ order, onCancel, onPrinted }: { order: PaymentOrder | null; onCancel: (order: PaymentOrder) => Promise<void>; onPrinted: (order: PaymentOrder) => Promise<void> }) {
   if (!order) return <aside className="grid min-h-72 place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center text-sm text-slate-400">Select an order to see its QR and controls.</aside>;
   const payUrl = `https://pay.kobeapptz.com/${encodeURIComponent(order.code)}`;
-  return <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-start justify-between gap-3"><div><div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Payment token</div><div className="font-mono text-2xl font-extrabold tracking-wider text-blue-700">{order.code}</div></div><OrderStatusPill status={order.status} /></div><div className="mx-auto my-4 w-fit rounded-2xl border border-slate-200 bg-white p-3"><QRCodeSVG value={payUrl} size={180} /></div><div className="grid grid-cols-2 gap-2"><Mini label="Tenant" value={order.tenantName} /><Mini label="Unit" value={order.unitNumber} /><Mini label="Expected" value={money(order.expectedAmount, order.currency)} /><Mini label="Remaining" value={money(order.remainingAmount, order.currency)} /><Mini label="Partner" value={order.partnerName} /><Mini label="Expires" value={new Date(order.expiresAt).toLocaleDateString()} /></div><div className="mt-3 flex gap-2"><button onClick={() => void navigator.clipboard.writeText(`${order.code}\n${payUrl}`)} className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-300 text-xs font-bold"><Copy className="h-3.5 w-3.5" />Copy</button><a href={payUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-300 text-xs font-bold"><ExternalLink className="h-3.5 w-3.5" />Bank/agent app</a></div>{!['PAID', 'CANCELLED', 'EXPIRED'].includes(order.status) && <button onClick={() => void onCancel(order)} className="mt-2 inline-flex h-9 w-full items-center justify-center gap-1 rounded-xl bg-rose-50 text-xs font-bold text-rose-700"><XCircle className="h-3.5 w-3.5" />Cancel token</button>}</aside>;
+  return <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-start justify-between gap-3"><div><div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Payment token</div><div className="font-mono text-2xl font-extrabold tracking-wider text-blue-700">{order.code}</div></div><OrderStatusPill status={order.status} /></div>{(order.status === 'CREATED' || order.status === 'ACTIVE') && <div className="my-3"><PrintRentOrderControl
+    code={order.code} tenant={order.tenantName} unit={order.unitNumber} invoiceReference={order.invoiceReference}
+    qrValue={payUrl} active={order.status === 'ACTIVE'} onConfirm={() => onPrinted(order)} /></div>}<div className="grid grid-cols-2 gap-2"><Mini label="Tenant" value={order.tenantName} /><Mini label="Unit" value={order.unitNumber} /><Mini label="Expected" value={money(order.expectedAmount, order.currency)} /><Mini label="Remaining" value={money(order.remainingAmount, order.currency)} /><Mini label="Partner" value={order.partnerName} /><Mini label="Expires" value={new Date(order.expiresAt).toLocaleDateString()} /></div>{order.status === 'ACTIVE' && <div className="mt-3 flex gap-2"><button onClick={() => void navigator.clipboard.writeText(`${order.code}\n${payUrl}`)} className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-300 text-xs font-bold"><Copy className="h-3.5 w-3.5" />Copy</button><a href={payUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-300 text-xs font-bold"><ExternalLink className="h-3.5 w-3.5" />Bank/agent app</a></div>}{!['PAID', 'CANCELLED', 'EXPIRED'].includes(order.status) && <button onClick={() => void onCancel(order)} className="mt-2 inline-flex h-9 w-full items-center justify-center gap-1 rounded-xl bg-rose-50 text-xs font-bold text-rose-700"><XCircle className="h-3.5 w-3.5" />Cancel token</button>}</aside>;
 }
 
 function Modal({ title, subtitle, onClose, children }: { title: string; subtitle: string; onClose: () => void; children: React.ReactNode }) { return <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4"><div className="w-full max-w-xl rounded-3xl bg-white shadow-2xl"><div className="flex items-start gap-3 border-b border-slate-200 p-5"><div className="min-w-0 flex-1"><h2 className="font-extrabold">{title}</h2><p className="text-xs text-slate-500">{subtitle}</p></div><button onClick={onClose} className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100"><XCircle className="h-4 w-4" /></button></div><div className="p-5">{children}</div></div></div>; }
