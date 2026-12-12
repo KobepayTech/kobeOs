@@ -31,6 +31,12 @@ if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The installer d
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
 if ($link.TargetPath -ine $exe) { throw 'The normal desktop shortcut does not point to the installed executable.' }
 
+# Verify the actual installed media runtime in the same Electron Node mode
+# that KobeOS uses for the API. Do not fall back to the checkout's modules.
+$installedBundle = Join-Path $installDir 'resources/server-bundle'
+node ./scripts/verify-installed-sharp.cjs $exe $installedBundle
+if ($LASTEXITCODE -ne 0) { throw 'Installed Windows image conversion failed.' }
+
 $port = 49227
 $existingProcesses = @(Get-Process -Name KobeOS -ErrorAction SilentlyContinue)
 Write-Host "KobeOS processes before explicit launch: $($existingProcesses.Count)"
