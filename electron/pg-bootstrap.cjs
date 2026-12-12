@@ -12,7 +12,8 @@
  * Supports Windows (x64), Linux (x64), macOS (x64/arm64).
  */
 
-const { spawn, execSync } = require('child_process');
+const { spawn, execFile, execSync } = require('child_process');
+const execFileAsync = require('util').promisify(execFile);
 const fs   = require('fs');
 const path = require('path');
 const net  = require('net');
@@ -109,6 +110,8 @@ class PostgresManager {
     this.database      = opts.database || 'kobeos';
     this._process      = null;
     this._bins         = null;
+    this._windowsStarted = false;
+    this._windowsStop = null;
   }
 
   // ── Validation ──────────────────────────────────────────────────────────────
@@ -206,7 +209,46 @@ class PostgresManager {
 
   // ── start ───────────────────────────────────────────────────────────────────
 
+  async _runWindowsPgCtl(args, timeout) {
+    const bins = this._bins || this.validate();
+    try {
+      await execFileAsync(bins.pg_ctl, args, {
+        windowsHide: true,
+        timeout,
+        env: { ...process.env, LC_MESSAGES: 'C' },
+      });
+    } catch (error) {
+      const details = [error.stderr, error.stdout].filter(Boolean).join('\n').trim();
+      throw new Error(`PostgreSQL control command failed (${error.code ?? error.signal ?? 'unknown'}).${details ? '\n' + details : ''}`);
+    }
+  }
+
+  async _startWindows() {
+    if (this._windowsStarted) return;
+    if (!await isPortFree(this.port)) {
+      throw new Error(`The KobeOS database port ${this.port} is already in use. Close any other KobeOS session and try again.`);
+    }
+
+    // pg_ctl starts PostgreSQL with a restricted Windows token. Launching
+    // postgres.exe directly inherits the installer's elevated token, which
+    // PostgreSQL correctly refuses. Do not remove the cluster's lock file.
+    const logFile = path.join(this.dataDir, 'kobeos-postgres.log');
+    await this._runWindowsPgCtl([
+      'start', '-D', this.dataDir, '-l', logFile, '-w', '-t', '60',
+      '-o', `-p ${this.port} -c listen_addresses=127.0.0.1 -c logging_collector=off`,
+    ], 65_000);
+    this._windowsStarted = true;
+    try {
+      await this._waitForReady();
+    } catch (error) {
+      await this.stop().catch(() => {});
+      throw error;
+    }
+    console.log(`[pg-bootstrap] PostgreSQL ready on 127.0.0.1:${this.port}`);
+  }
+
   async start() {
+    if (process.platform === 'win32') return this._startWindows();
     const bins = this._bins || this.validate();
 
     // Remove stale postmaster.pid
@@ -356,6 +398,16 @@ class PostgresManager {
   // ── stop ────────────────────────────────────────────────────────────────────
 
   async stop() {
+    if (this._windowsStop) return this._windowsStop;
+    if (this._windowsStarted) {
+      this._windowsStop = this._runWindowsPgCtl([
+        'stop', '-D', this.dataDir, '-m', 'fast', '-w', '-t', '30',
+      ], 35_000).then(() => {
+        this._windowsStarted = false;
+        console.log('[pg-bootstrap] PostgreSQL stopped');
+      }).finally(() => { this._windowsStop = null; });
+      return this._windowsStop;
+    }
     if (this._process) {
       console.log('[pg-bootstrap] Stopping postgres...');
       this._process.kill('SIGTERM');

@@ -132,9 +132,9 @@ async function startEmbeddedPostgres() {
 
   await pgManager.initialise();
   await pgManager.start();
+  embeddedPg = pgManager;
   await pgManager.createDatabase();
 
-  embeddedPg = pgManager;
   console.log('[KobeOS] Embedded PostgreSQL started on :5433');
   return pgManager.connectionConfig();
 }
@@ -762,8 +762,7 @@ app.whenReady().then(async () => {
     dialog.showErrorBox(
       'KobeOS failed to start',
       `${err && err.message ? err.message : err}\n\n` +
-      `If this keeps happening: add the KobeOS install folder to your antivirus ` +
-      `exclusions, do not run as Administrator, then reopen the app.`
+      `Close this window and reopen KobeOS from its usual shortcut. Keep your saved data and security settings unchanged.`
     );
     app.quit();
     return;
@@ -826,17 +825,35 @@ app.on('window-all-closed', async () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', async () => {
-  backendStopping = true;
-  cloudflaredStopping = true;
-  await kobeRuntime.shutdown().catch(() => {});
-  syncEngine.stop();
-  lanServer.stop();
-  localdb.close();
-  stopCloudflared();
-  stopOllama();
-  stopBackend();
-  await stopEmbeddedPostgres();
+let windowsShutdownPending = false;
+let windowsShutdownComplete = false;
+app.on('before-quit', async (event) => {
+  // Explicit File > Quit is not guaranteed to emit window-all-closed first.
+  // Let pg_ctl finish a clean shutdown before exiting the Windows app.
+  const waitForDatabase = process.platform === 'win32' && Boolean(embeddedPg);
+  if (windowsShutdownComplete) return;
+  if (waitForDatabase || windowsShutdownPending) {
+    event.preventDefault();
+    if (windowsShutdownPending) return;
+    windowsShutdownPending = true;
+  }
+  try {
+    backendStopping = true;
+    cloudflaredStopping = true;
+    await kobeRuntime.shutdown().catch(() => {});
+    syncEngine.stop();
+    lanServer.stop();
+    localdb.close();
+    stopCloudflared();
+    stopOllama();
+    stopBackend();
+  } finally {
+    await stopEmbeddedPostgres();
+    if (windowsShutdownPending) {
+      windowsShutdownComplete = true;
+      app.quit();
+    }
+  }
 });
 
 // ── Cloudflared IPC ───────────────────────────────────────────────────────────
