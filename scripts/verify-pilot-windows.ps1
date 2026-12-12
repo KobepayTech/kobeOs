@@ -121,7 +121,7 @@ assert.fail("Fresh native launch did not finish. " + last);
       $ownerProcess = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
       Write-Host "Listener $($listener.LocalPort): $($ownerProcess.ProcessName) (PID $($listener.OwningProcess))"
     }
-    $startLog = (Get-Content -LiteralPath $stdout,$stderr -Tail 150 -ErrorAction SilentlyContinue) -join [Environment]::NewLine
+    $startLog = (Get-Content -LiteralPath $stdout,$stderr -Tail 350 -ErrorAction SilentlyContinue) -join [Environment]::NewLine
     $signals = [ordered]@{
       'Embedded database initialization' = '\[pg-bootstrap\] Running initdb'
       'Database initialization complete' = '\[pg-bootstrap\] initdb complete'
@@ -139,6 +139,16 @@ assert.fail("Fresh native launch did not finish. " + last);
     }
     foreach ($signal in $signals.GetEnumerator()) {
       if ($startLog -match $signal.Value) { Write-Host "Startup log signal: $($signal.Key)" }
+    }
+    # Missing dependencies are actionable. Report an allowlisted package name
+    # or short relative JS asset only, not absolute paths, raw logs or env.
+    $matchesFound = [regex]::Matches($startLog, '(?i)Cannot find (?:module|package) [''"](?<specifier>(?:@?[A-Za-z0-9_-][A-Za-z0-9_./-]{0,117}|\./[A-Za-z0-9_-][A-Za-z0-9_./-]{0,115}))[''"]')
+    $specifiers = $matchesFound | ForEach-Object { $_.Groups['specifier'].Value } |
+      Where-Object { $_ -notmatch '(?:^|/)\.\.(?:/|$)' } | Select-Object -Unique -First 6
+    foreach ($specifier in $specifiers) { Write-Host "Missing bundled dependency: $specifier" }
+    $frame = [regex]::Match($startLog, '(?i)[\\/]server-bundle[\\/](?<frame>(?:[A-Za-z0-9_.-]+[\\/]){0,4}[A-Za-z0-9_.-]{1,70}\.(?:c?js):\d{1,7}:\d{1,7})')
+    if ($frame.Success -and $frame.Groups['frame'].Value -notmatch '(?:^|[\\/])\.\.(?:[\\/]|$)') {
+      Write-Host "First backend bundle frame: $($frame.Groups['frame'].Value)"
     }
   } catch {
     Write-Host 'Could not collect runner-side launch diagnostics.'
