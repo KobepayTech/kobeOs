@@ -29,14 +29,21 @@ async function main() {
     try { await client.connect(); return await client.query(text); }
     finally { await client.end(); }
   }
+  async function startWithinBudget(manager) {
+    const start = performance.now();
+    await manager.start();
+    const elapsed = Math.round(performance.now() - start);
+    console.log(`Database startup took ${elapsed}ms on the Windows runner.`);
+    assert.ok(elapsed < 45_000, 'KobeOS waited too long for the Windows database');
+  }
   try {
     await first.initialise();
-    await first.start();
+    await startWithinBudget(first);
     await first.createDatabase();
     await query(first, "CREATE TABLE smoke (id integer PRIMARY KEY); INSERT INTO smoke VALUES (1)");
     await first.stop();
     await second.initialise();
-    await second.start();
+    await startWithinBudget(second);
     assert.equal((await query(second, 'SELECT id FROM smoke')).rows[0].id, 1);
     console.log('Fresh cluster, clean restart and synthetic record preservation passed.');
   } finally {

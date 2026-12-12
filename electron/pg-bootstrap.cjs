@@ -12,8 +12,7 @@
  * Supports Windows (x64), Linux (x64), macOS (x64/arm64).
  */
 
-const { spawn, execFile, execSync } = require('child_process');
-const execFileAsync = require('util').promisify(execFile);
+const { spawn, execSync } = require('child_process');
 const fs   = require('fs');
 const path = require('path');
 const net  = require('net');
@@ -211,16 +210,38 @@ class PostgresManager {
 
   async _runWindowsPgCtl(args, timeout) {
     const bins = this._bins || this.validate();
-    try {
-      await execFileAsync(bins.pg_ctl, args, {
+    await new Promise((resolve, reject) => {
+      const child = spawn(bins.pg_ctl, args, {
         windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
         timeout,
         env: { ...process.env, LC_MESSAGES: 'C' },
       });
-    } catch (error) {
-      const details = [error.stderr, error.stdout].filter(Boolean).join('\n').trim();
-      throw new Error(`PostgreSQL control command failed (${error.code ?? error.signal ?? 'unknown'}).${details ? '\n' + details : ''}`);
-    }
+      let details = '';
+      const collect = (chunk) => { details = (details + chunk.toString()).slice(-4096); };
+      child.stdout.on('data', collect);
+      child.stderr.on('data', collect);
+      const closePipes = () => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      };
+      child.once('error', (error) => {
+        closePipes();
+        reject(error);
+      });
+      // pg_ctl waits for the server itself. On Windows a surviving
+      // descendant may keep a stdio handle open; waiting on 'close' would
+      // leave the splash up until the child-process timeout on every boot.
+      child.once('exit', (code, signal) => setImmediate(() => {
+        closePipes();
+        if (code === 0) {
+          resolve();
+        } else {
+          const output = details.trim();
+          reject(new Error(`PostgreSQL control command failed (${code ?? signal ?? 'unknown'}).${output ? '\n' + output : ''}`));
+        }
+      }));
+    });
   }
 
   async _startWindows() {
