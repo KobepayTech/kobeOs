@@ -116,7 +116,7 @@ assert.fail("Fresh native launch did not finish. " + last);
   # Report fixed diagnostic labels only; do not upload raw app output or env.
   try {
     $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-      Where-Object { $_.LocalPort -in @(3000, 5432, $port) })
+      Where-Object { $_.LocalPort -in @(3000, 5433, $port) })
     foreach ($listener in $listeners) {
       $ownerProcess = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
       Write-Host "Listener $($listener.LocalPort): $($ownerProcess.ProcessName) (PID $($listener.OwningProcess))"
@@ -124,6 +124,11 @@ assert.fail("Fresh native launch did not finish. " + last);
     $startLog = (Get-Content -LiteralPath $stdout,$stderr -Tail 150 -ErrorAction SilentlyContinue) -join [Environment]::NewLine
     $signals = [ordered]@{
       'Embedded database initialization' = '\[pg-bootstrap\] Running initdb'
+      'Database initialization complete' = '\[pg-bootstrap\] initdb complete'
+      'Database initialization failed' = 'initdb (?:exited with code|timed out)'
+      'Database startup failed' = 'postgres (?:exited early with code|did not log)'
+      'Windows rejected elevated database startup' = 'administrative permissions'
+      'Native binary could not find its DLL' = '0xc0000135|3221225781|-1073741515'
       'PostgreSQL ready' = '\[pg-bootstrap\] PostgreSQL ready'
       'Backend child exited' = '\[KobeOS\] Backend exited'
       'Backend child launch failed' = '\[backend\] spawn failed'

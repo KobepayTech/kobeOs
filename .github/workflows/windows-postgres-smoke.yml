@@ -1,0 +1,42 @@
+name: Windows embedded database smoke
+
+on:
+  pull_request:
+    branches: [master, main]
+    paths:
+      - 'electron/pg-bootstrap.cjs'
+      - 'scripts/verify-windows-postgres.cjs'
+      - 'scripts/prepare-postgres-resources.cjs'
+      - '.github/workflows/windows-postgres-smoke.yml'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  first-launch-db:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the locked Windows PostgreSQL package in isolation
+        shell: pwsh
+        run: |
+          $lock = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable
+          $pgVersion = $lock.packages['node_modules/pg'].version
+          $nativeVersion = $lock.packages['node_modules/@embedded-postgres/windows-x64'].version
+          if ($pgVersion -notmatch '^\d+\.\d+\.\d+$' -or $nativeVersion -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
+            throw 'Expected pinned dependency versions from the repository lockfile.'
+          }
+          npm install --prefix "${{ runner.temp }}\kobe-db-deps" --no-audit --no-fund "pg@$pgVersion" "@embedded-postgres/windows-x64@$nativeVersion"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install PostgreSQL test dependencies.' }
+          "NODE_PATH=${{ runner.temp }}\kobe-db-deps\node_modules" >> $env:GITHUB_ENV
+      - name: Initialize and reconnect to a fresh embedded database
+        shell: pwsh
+        run: |
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          Write-Host "Runner process elevated: $($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+          node scripts/verify-windows-postgres.cjs
