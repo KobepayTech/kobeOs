@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardCheck, Printer, RefreshCw, ArrowRight, Package, XCircle, CheckCircle2 } from 'lucide-react';
 import { api } from '@/lib/api';
-import { ensureSession } from '@/lib/auth';
+import { ensureSession, hasStoredSession } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -66,18 +66,24 @@ export default function WarehouseOpsApp() {
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
+    setLoading(true);
     try {
-      const list = await api<PickTicketListRow[]>('/warehouse/pick-tickets');
+      if (!hasStoredSession()) throw new Error('Sign in to KobeOS to view warehouse tickets, then select Refresh.');
+      await ensureSession();
+      const list = await api<PickTicketListRow[]>('/warehouse/pick-tickets', { offlineFallback: false });
+      if (!Array.isArray(list)) throw new Error('The warehouse service returned an unexpected response. Select Refresh to try again.');
       setTickets(list);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setTickets([]);
+      setOpenTicket(null);
+      setError(err instanceof Error ? err.message : 'Could not load warehouse tickets.');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { (async () => { await ensureSession(); await reload(); })(); }, [reload]);
+  useEffect(() => { void reload(); }, [reload]);
 
   const counts = useMemo(() => {
     const c: Record<PickTicketStatus, number> = { PENDING: 0, PICKING: 0, PACKED: 0, DISPATCHED: 0, CANCELLED: 0 };
@@ -140,7 +146,7 @@ export default function WarehouseOpsApp() {
               <CardTitle className="text-xs uppercase tracking-wide text-slate-400">{s}</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-semibold text-slate-100">{counts[s]}</div>
+              <div className="text-2xl font-semibold text-slate-100">{error || loading ? '—' : counts[s]}</div>
             </CardContent>
           </Card>
         ))}
@@ -149,18 +155,18 @@ export default function WarehouseOpsApp() {
       <Tabs value={active} onValueChange={(v) => setActive(v as PickTicketStatus)} className="flex flex-1 flex-col px-5 pb-5">
         <TabsList className="bg-slate-900/60">
           {STATUS_TABS.map((s) => (
-            <TabsTrigger key={s} value={s}>{s} ({counts[s]})</TabsTrigger>
+            <TabsTrigger key={s} value={s}>{s}{!error && !loading ? ` (${counts[s]})` : ''}</TabsTrigger>
           ))}
         </TabsList>
 
         {STATUS_TABS.map((s) => (
           <TabsContent key={s} value={s} className="mt-3 flex-1">
             {error && (
-              <div className="mb-3 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              <div role="alert" className="mb-3 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {error}
               </div>
             )}
-            {filtered.length === 0 ? (
+            {error || loading ? null : filtered.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-slate-500">
                 <Package className="mb-2 h-10 w-10 opacity-50" />
                 <p className="text-sm">No tickets in {s.toLowerCase()}.</p>

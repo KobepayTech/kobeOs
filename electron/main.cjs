@@ -1,4 +1,9 @@
 const { app, BrowserWindow, ipcMain, net, dialog, shell } = require('electron');
+// The renderer, embedded database and local API share one runtime per profile.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+  return;
+}
 const path = require('path');
 const fs = require('fs');
 const { editionEnvironment } = require('./ai-edition.cjs');
@@ -14,11 +19,20 @@ const { enforceIntegrity } = require('./core-integrity');
 const SpeechService = require('../ai/speech/speech-service');
 const { registerSpeechIpc } = require('../ai/speech/speech-ipc');
 const PostgresManager = require('./pg-bootstrap.cjs');
+const { waitForBackend, loadRendererWithRecovery } = require('./startup-recovery.cjs');
 
 let mainWindow;
 let splashWindow = null;
 let backendProcess = null;
 let embeddedPg = null;
+
+app.on('second-instance', () => {
+  const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : splashWindow;
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
 
 // ── Splash window ─────────────────────────────────────────────────────────────
 
@@ -118,9 +132,9 @@ async function startEmbeddedPostgres() {
 
   await pgManager.initialise();
   await pgManager.start();
+  embeddedPg = pgManager;
   await pgManager.createDatabase();
 
-  embeddedPg = pgManager;
   console.log('[KobeOS] Embedded PostgreSQL started on :5433');
   return pgManager.connectionConfig();
 }
@@ -640,9 +654,9 @@ async function bootServices() {
   sendBootProgress(55, 'Starting backend services…');
   startBackend(dbConfig);
 
-  // Poll until backend responds on :3000 (max 15 s)
+  // A listener or a storefront homepage is not a healthy local API.
   sendBootProgress(65, 'Waiting for backend…');
-  await waitForBackend(3000, 15000);
+  const backendReady = await waitForBackend(3000, 15000);
 
   // Start the local AI runtime for the "Ask Kobe" assistant. Non-blocking: it
   // warms up in the background while the desktop loads (fail-soft if absent).
@@ -654,46 +668,12 @@ async function bootServices() {
 
   // Auto-start the tunnel: uses a persisted token if present, else fetches the
   // shared tunnel's run token via CF_API_TOKEN — no manual cloudflared setup.
-  await autoBootstrapTunnel();
+  void autoBootstrapTunnel().catch(error => console.warn('[KobeOS] Tunnel start failed:', error.message));
 
   sendBootProgress(90, 'Loading KobeOS…');
   await new Promise((r) => setTimeout(r, 300));
-  sendBootProgress(100, 'Ready');
+  sendBootProgress(100, backendReady ? 'Ready' : 'Opening KobeOS; local services are unavailable');
   await new Promise((r) => setTimeout(r, 400));
-}
-
-/** Poll http://localhost:{port}/api/health until it responds 2xx or timeout elapses. */
-function waitForBackend(port, timeoutMs) {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    const http = require('http');
-    function attempt() {
-      const req = http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
-        res.resume();
-        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-          resolve(true);
-          return;
-        }
-        // Got a response but it wasn't healthy (e.g. 404) — keep retrying until timeout.
-        if (Date.now() - start >= timeoutMs) {
-          console.warn(`[KobeOS] Backend health check returned ${res.statusCode} after ${timeoutMs}ms; continuing anyway`);
-          resolve(false);
-          return;
-        }
-        setTimeout(attempt, 500);
-      });
-      req.on('error', () => {
-        if (Date.now() - start >= timeoutMs) {
-          console.warn(`[KobeOS] Backend did not respond on /api/health within ${timeoutMs}ms; continuing anyway`);
-          resolve(false);
-          return;
-        }
-        setTimeout(attempt, 500);
-      });
-      req.setTimeout(800, () => { req.destroy(); });
-    }
-    attempt();
-  });
 }
 
 // ── Window ────────────────────────────────────────────────────────────────────
@@ -720,12 +700,6 @@ function createWindow() {
       webSecurity: !isDev,
     },
   });
-
-  if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
-  }
 
   // Block devtools shortcuts in production
   if (!isDev) {
@@ -788,16 +762,34 @@ app.whenReady().then(async () => {
     dialog.showErrorBox(
       'KobeOS failed to start',
       `${err && err.message ? err.message : err}\n\n` +
-      `If this keeps happening: add the KobeOS install folder to your antivirus ` +
-      `exclusions, do not run as Administrator, then reopen the app.`
+      `Close this window and reopen KobeOS from its usual shortcut. Keep your saved data and security settings unchanged.`
     );
     app.quit();
     return;
   }
   createWindow();
-  mainWindow.once('ready-to-show', async () => {
-    mainWindow.show();
-    closeSplash();
+  const opened = await loadRendererWithRecovery(
+    () => IS_PACKAGED ? mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
+      : mainWindow.loadURL('http://localhost:5173'),
+    async error => {
+      console.error('[KobeOS] Desktop screen failed to load:', error.message);
+      closeSplash();
+      const answer = await dialog.showMessageBox({
+        type: 'error', title: 'KobeOS could not open the desktop',
+        message: 'The desktop screen did not load.',
+        detail: 'Your saved data has not been removed. Try again, or close KobeOS and reopen it from its usual shortcut.',
+        buttons: ['Try again', 'Close KobeOS'], defaultId: 0, cancelId: 1, noLink: true,
+      });
+      return answer.response === 0 && !mainWindow.isDestroyed();
+    },
+  );
+  if (!opened) { app.quit(); return; }
+
+  // loadFile/loadURL has settled successfully; don't rely on a ready-to-show
+  // event that can be missed during recovery or already have fired.
+  mainWindow.show();
+  closeSplash();
+  void (async () => {
     // Start sync engine after window is visible
     syncEngine.init(mainWindow);
     // Attach speech service renderer (TTS + live STT)
@@ -812,7 +804,7 @@ app.whenReady().then(async () => {
     } catch (err) {
       console.error('[KobeOS] Runtime boot error:', err.message);
     }
-  });
+  })().catch(error => console.error('[KobeOS] Desktop runtime initialization failed:', error.message));
   setupAutoUpdater(mainWindow);
 
   // Force sync drain when network comes back online
@@ -833,17 +825,35 @@ app.on('window-all-closed', async () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', async () => {
-  backendStopping = true;
-  cloudflaredStopping = true;
-  await kobeRuntime.shutdown().catch(() => {});
-  syncEngine.stop();
-  lanServer.stop();
-  localdb.close();
-  stopCloudflared();
-  stopOllama();
-  stopBackend();
-  await stopEmbeddedPostgres();
+let windowsShutdownPending = false;
+let windowsShutdownComplete = false;
+app.on('before-quit', async (event) => {
+  // Explicit File > Quit is not guaranteed to emit window-all-closed first.
+  // Let pg_ctl finish a clean shutdown before exiting the Windows app.
+  const waitForDatabase = process.platform === 'win32' && Boolean(embeddedPg);
+  if (windowsShutdownComplete) return;
+  if (waitForDatabase || windowsShutdownPending) {
+    event.preventDefault();
+    if (windowsShutdownPending) return;
+    windowsShutdownPending = true;
+  }
+  try {
+    backendStopping = true;
+    cloudflaredStopping = true;
+    await kobeRuntime.shutdown().catch(() => {});
+    syncEngine.stop();
+    lanServer.stop();
+    localdb.close();
+    stopCloudflared();
+    stopOllama();
+    stopBackend();
+  } finally {
+    await stopEmbeddedPostgres();
+    if (windowsShutdownPending) {
+      windowsShutdownComplete = true;
+      app.quit();
+    }
+  }
 });
 
 // ── Cloudflared IPC ───────────────────────────────────────────────────────────

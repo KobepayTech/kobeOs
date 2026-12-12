@@ -1,3 +1,5 @@
+import { useKobeCopy } from '@/lib/kobe-language';
+import PrintRentOrderControl from '../property-payments/PrintRentOrderControl';
 import PropertyIntelligence from './PropertyIntelligence';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -8,6 +10,7 @@ import { api } from '@/lib/api';
 import { LeasesTab, ArrearsTab, ScreeningTab } from './PropertyOps';
 import { QRCodeSVG } from 'qrcode.react';
 import PropertyKds from './PropertyKds';
+import './property-workspace.css';
 
 type PropertyType = 'residential' | 'commercial' | 'mixed';
 type UnitStatus = 'vacant' | 'occupied' | 'turnover' | 'unavailable' | 'maintenance';
@@ -74,11 +77,31 @@ interface MarketplaceMap {
   businesses: Array<{ id: string; name: string; publicSlug: string; phone?: string; tier?: string }>;
 }
 
-type Tab = 'intelligence' | 'portfolio' | 'units' | 'tenants' | 'leases' | 'arrears' | 'screening' | 'payments' | 'marketplace' | 'kds';
+type Tab = 'intelligence' | 'portfolio' | 'properties' | 'units' | 'tenants' | 'leases' | 'arrears' | 'screening' | 'payments' | 'marketplace' | 'kds';
 const money = (n: number | string, c = 'TZS') => `${c === 'TZS' ? 'TSh ' : `${c} `}${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-const shortDate = (v?: string) => v ? new Date(v).toLocaleDateString() : '-';
+const shortDate = (v?: string) => v ? new Date(v).toLocaleDateString() : '—';
 
-export default function PropEasyApp() {
+const primaryTabs = [
+  ['portfolio', 'Overview', Building2], ['properties', 'Properties', Home],
+  ['tenants', 'Tenants', Users], ['payments', 'Collections', Receipt],
+] as const;
+const secondaryTabs = [
+  ['units', 'Units', Home], ['leases', 'Leases', FileText], ['arrears', 'Arrears', Receipt],
+  ['kds', 'Owner KDS', Building2], ['intelligence', 'Intelligence', Wallet],
+  ['screening', 'Screening', ShieldCheck], ['marketplace', 'Marketplace', Globe2],
+] as const;
+
+const tabName = Object.fromEntries([...primaryTabs, ...secondaryTabs].map(([id, label]) => [id, label])) as Record<Tab, string>;
+
+const swTabName: Record<Tab, string> = {
+  portfolio: 'Muhtasari', properties: 'Majengo', units: 'Vitengo', tenants: 'Wapangaji',
+  leases: 'Mikataba', arrears: 'Madeni ya kodi', payments: 'Makusanyo', kds: 'Ubao wa mmiliki',
+  intelligence: 'Uchambuzi', screening: 'Uhakiki', marketplace: 'Soko',
+};
+
+export default function PropEasyApp({ onSetup }: { onSetup?: () => void }) {
+  const t = useKobeCopy();
+  const title = (id: Tab) => t(tabName[id], swTabName[id]);
   const [tab, setTab] = useState<Tab>('portfolio');
   const [properties, setProperties] = useState<PropertyRow[]>([]);
   const [units, setUnits] = useState<UnitRow[]>([]);
@@ -106,7 +129,7 @@ export default function PropEasyApp() {
       setUnits(Array.isArray(u) ? u : []);
       setTenants(Array.isArray(t) ? t : []);
       setPayments(Array.isArray(pay) ? pay : []);
-      setSelectedPropertyId((current) => current || props[0]?.id || '');
+      setSelectedPropertyId((current) => props.some((p) => p.id === current) ? current : '');
     } catch (e) {
       setProperties([]); setUnits([]); setTenants([]); setPayments([]);
       setError((e as Error).message || 'Could not load Property.');
@@ -134,21 +157,44 @@ export default function PropEasyApp() {
   const visibleTenants = selectedPropertyId ? tenants.filter((t) => !t.unitId || visibleTenantIds.has(t.unitId)) : tenants;
   const q = search.trim().toLowerCase();
 
-  const occupied = units.filter((u) => u.status === 'occupied').length;
-  const rentRoll = units.reduce((sum, u) => sum + Number(u.rentAmount || 0), 0);
-  const paidTotal = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-  const currency = units.find((u) => u.currency)?.currency ?? payments.find((p) => p.currency)?.currency ?? 'TZS';
+  const scopedProperties = selectedPropertyId ? properties.filter((p) => p.id === selectedPropertyId) : properties;
+  const scopedPayments = selectedPropertyId ? payments.filter((p) => unitById.get(p.unitId)?.propertyId === selectedPropertyId) : payments;
+  const occupied = visibleUnits.filter((u) => u.status === 'occupied').length;
+  const currency = visibleUnits.find((u) => u.currency)?.currency ?? scopedPayments.find((p) => p.currency)?.currency ?? 'TZS';
+  const rentCurrencies = new Set(visibleUnits.map((u) => u.currency || currency));
+  const paymentCurrencies = new Set(scopedPayments.map((p) => p.currency || currency));
+  const rentRoll = visibleUnits.reduce((sum, u) => sum + Number(u.rentAmount || 0), 0);
+  const paidTotal = scopedPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const hasData = Boolean(properties.length || units.length || tenants.length || payments.length);
+  const showsSearch = ['portfolio', 'properties', 'units', 'tenants', 'payments'].includes(tab);
+  const switchTo = (next: Tab) => { setTab(next); setSearch(''); };
+  const tabs = (items: typeof primaryTabs | typeof secondaryTabs) => items.map(([id, , Icon]) =>
+    <button type="button" key={id} onClick={() => switchTo(id)} aria-current={tab === id ? 'page' : undefined}>
+      <Icon aria-hidden="true" className="h-4 w-4" />{title(id)}
+    </button>,
+  );
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-[#f5f7fb] text-slate-900 overflow-hidden" data-surface="light">
-      <header className="shrink-0 bg-[#10223f] text-white">
-        <div className="h-16 px-4 sm:px-6 flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-blue-400 text-[#10223f] grid place-items-center"><Building2 className="h-5 w-5" /></div>
-          <div><h1 className="font-black">Kobe Property</h1><p className="text-[11px] text-white/55">Portfolio � units � tenants � rent payments</p></div>
-          {properties.length > 0 && <select value={selectedPropertyId} onChange={(e) => setSelectedPropertyId(e.target.value)} className="ml-auto h-9 max-w-64 rounded-lg bg-white/10 border border-white/15 px-3 text-xs font-bold"><option value="">All properties</option>{properties.map((p) => <option key={p.id} value={p.id} className="text-black">{p.name}</option>)}</select>}
-          <button onClick={() => void load()} disabled={loading} className={`${properties.length ? '' : 'ml-auto'} h-9 w-9 rounded-lg border border-white/15 grid place-items-center disabled:opacity-50`}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+    <div className="property-workspace" data-surface="light">
+      <aside className="property-rail">
+        <nav aria-label={t("Property workspace", "Eneo la usimamizi wa majengo")}>{tabs(primaryTabs)}</nav>
+        <nav aria-label={t("Property tools", "Zana za majengo")}>{tabs(secondaryTabs)}</nav>
+      </aside>
+      <div className="property-content">
+      <header className="property-section-heading">
+        <div className="min-w-0">
+          <h1>{title(tab)}</h1>
+          <p>{tab === 'portfolio' ? t('Occupancy, rent and collections from your saved records.', 'Ujazaji wa vitengo, kodi na makusanyo kutoka kwenye rekodi zako.') : tab === 'payments' ? t('Review and record rent collections.', 'Kagua na rekodi makusanyo ya kodi.') : null}</p>
         </div>
-        <nav className="px-3 sm:px-5 flex overflow-x-auto">{([['intelligence', 'Intelligence', Wallet], ['portfolio', 'Portfolio', Building2], ['kds', 'Owner KDS', Building2], ['units', 'Units', Home], ['tenants', 'Tenants', Users], ['leases', 'Leases', FileText], ['arrears', 'Arrears', Receipt], ['screening', 'Screening', ShieldCheck], ['payments', 'Payments', Receipt], ['marketplace', 'Marketplace', Globe2]] as const).map(([id, label, Icon]) => <button key={id} onClick={() => setTab(id)} className={`h-11 px-3 inline-flex items-center gap-2 whitespace-nowrap text-xs font-black border-b-2 ${tab === id ? 'text-blue-300 border-blue-300' : 'text-white/55 border-transparent'}`}><Icon className="h-4 w-4" />{label}</button>)}</nav>
+        <div className="property-section-controls">
+          {!!properties.length && <label className="property-scope"><span>{t("Show", "Onyesha")}</span><select aria-label={t("Filter by property", "Chuja kwa jengo")} value={selectedPropertyId} onChange={(e) => setSelectedPropertyId(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold">
+            <option value="">{t("All properties", "Majengo yote")}</option>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select></label>}
+          <button type="button" aria-label={t("Refresh property data", "Sasisha taarifa za majengo")} onClick={() => void load()} disabled={loading}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </header>
 
       {tab === 'kds' ? (
@@ -156,21 +202,25 @@ export default function PropEasyApp() {
           <PropertyKds propertyId={selectedPropertyId} />
         </main>
       ) : <main className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
-        {error && <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 text-sm">{error}</div>}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <Metric label="Properties" value={String(properties.length)} icon={<Building2 />} />
-          <Metric label="Units occupied" value={`${occupied}/${units.length}`} icon={<Home />} />
-          <Metric label="Rent roll" value={money(rentRoll, currency)} icon={<Wallet />} />
-          <Metric label="Payments recorded" value={money(paidTotal, currency)} icon={<Receipt />} />
-        </div>
+        {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><b>Could not refresh property records.</b> {error}</div>}
+        {tab === 'portfolio' && !loading && !error && hasData && <div className="property-metrics">
+          <Metric label={t("Properties", "Majengo")} value={String(scopedProperties.length)} icon={<Building2 />} />
+          <Metric label={t("Units occupied", "Vitengo vilivyokaliwa")} value={`${occupied} / ${visibleUnits.length}`} icon={<Home />} />
+          <Metric label={t("Rent roll", "Kodi inayotarajiwa")} value={rentCurrencies.size > 1 ? 'Multiple currencies' : money(rentRoll, currency)} icon={<Wallet />} />
+          <Metric label={t("Payments recorded", "Malipo yaliyorekodiwa")} value={paymentCurrencies.size > 1 ? 'Multiple currencies' : money(paidTotal, scopedPayments[0]?.currency ?? currency)} icon={<Receipt />} />
+        </div>}
+        {tab === 'portfolio' && !loading && !error && !hasData && <section className="property-start">
+          <div><p>{t("GET STARTED", "ANZA")}</p><h2>{t("Set up your first property", "Ongeza jengo lako la kwanza")}</h2><span>{t("Add a building and its units. Your rent and occupancy totals will appear once you save records.", "Ongeza jengo na vitengo vyake. Muhtasari wa kodi na vitengo utaonekana baada ya kuhifadhi taarifa.")}</span></div>
+          <button type="button" onClick={() => onSetup ? onSetup() : setModal('property')} className="property-primary"><Plus aria-hidden="true" className="h-4 w-4" /> {t("Set up property", "Andaa jengo")}</button>
+        </section>}
+        {showsSearch && !error && (tab !== 'portfolio' || hasData) && <div className="property-list-toolbar">
+          <div className="relative flex-1 max-w-lg"><Search aria-hidden="true" className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input aria-label={t(`Search ${tabName[tab].toLowerCase()}`, `Tafuta ${swTabName[tab].toLowerCase()}`)} value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tab === 'portfolio' || tab === 'properties' ? t('Search properties', 'Tafuta majengo') : t(`Search ${tabName[tab].toLowerCase()}`, `Tafuta ${swTabName[tab].toLowerCase()}`)} className="w-full h-10 rounded-xl bg-white border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-blue-400" /></div>
+          {tab === 'properties' && <button type="button" onClick={() => setModal('property')} className="property-primary"><Plus aria-hidden="true" className="h-4 w-4" /> Add property</button>}
+          {(tab === 'units' || tab === 'tenants' || tab === 'payments') && <button type="button" onClick={() => setModal(tab === 'units' ? 'unit' : tab === 'tenants' ? 'tenant' : 'payment')} className="property-primary"><Plus aria-hidden="true" className="h-4 w-4" /> {tab === 'units' ? 'Add unit' : tab === 'tenants' ? 'Add tenant' : 'Record payment'}</button>}
+        </div>}
 
-        <div className="flex gap-2 items-center">
-          <div className="relative flex-1 max-w-lg"><Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search." className="w-full h-10 rounded-xl bg-white border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-blue-400" /></div>
-          {(tab === 'portfolio' || tab === 'units' || tab === 'tenants' || tab === 'payments') && <button onClick={() => setModal(tab === 'portfolio' ? 'property' : tab === 'units' ? 'unit' : tab === 'tenants' ? 'tenant' : 'payment')} className="h-10 px-3 rounded-xl bg-blue-600 text-white text-xs font-black inline-flex items-center gap-1.5"><Plus className="h-4 w-4" /> Add {tab === 'portfolio' ? 'property' : tab === 'units' ? 'unit' : tab === 'tenants' ? 'tenant' : 'payment'}</button>}
-        </div>
-
-        {loading && !properties.length && !units.length && !tenants.length ? <div className="py-24 grid place-items-center text-slate-400"><Loader2 className="h-6 w-6 animate-spin" /></div> : tab === 'portfolio' ? (
-          <Portfolio rows={properties.filter((p) => !q || `${p.name} ${p.address ?? ''} ${p.city ?? ''}`.toLowerCase().includes(q))} units={units} tenants={tenants} payments={payments} onSelect={(id) => { setSelectedPropertyId(id); setTab('units'); }} />
+        {error && showsSearch ? null : loading && !hasData ? <div role="status" aria-label="Loading property records" className="py-24 grid place-items-center text-slate-400"><Loader2 className="h-6 w-6 animate-spin" /></div> : tab === 'portfolio' || tab === 'properties' ? (
+          tab === 'portfolio' && !hasData ? null : <Portfolio rows={scopedProperties.filter((p) => !q || `${p.name} ${p.address ?? ''} ${p.city ?? ''}`.toLowerCase().includes(q))} units={units} tenants={tenants} payments={payments} onSelect={(id) => { setSelectedPropertyId(id); switchTo('units'); }} />
         ) : tab === 'intelligence' ? (
           <PropertyIntelligence propertyId={selectedPropertyId} onChanged={load} />
         ) : tab === 'units' ? (
@@ -193,6 +243,7 @@ export default function PropEasyApp() {
           })} tenantById={tenantById} unitById={unitById} />
         )}
       </main>}
+      </div>
 
       {modal && <CreateModal mode={modal} properties={properties} units={units} tenants={tenants} selectedPropertyId={selectedPropertyId} onClose={() => setModal(null)} onSaved={async () => { setModal(null); await load(); }} />}
     </div>
@@ -229,7 +280,7 @@ function MarketplaceAdmin({ map, loading, property }: { map: MarketplaceMap | nu
         const floor = floorById.get(shop.floorId);
         const url = `${publicUrl}/shop/${shop.publicCode}`;
         return <article key={shop.id} className="rounded-2xl border border-slate-200 p-4">
-          <div className="flex gap-4"><div className="shrink-0 rounded-xl border bg-white p-2"><QRCodeSVG value={url} size={82} level="M" /></div><div className="min-w-0 flex-1"><span className={`inline-block rounded-full px-2 py-1 text-[9px] font-black ${shop.status === 'CLAIMED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{shop.status}</span><b className="mt-2 block font-mono text-sm">{shop.publicCode}</b><span className="block text-[10px] text-slate-500">{floor?.name || 'Ground'} � Unit {shop.unitNumber}</span><span className="mt-2 block truncate text-xs font-bold text-slate-800">{business?.name || 'Ready for tenant claim'}</span></div></div>
+          <div className="flex gap-4"><div className="shrink-0 rounded-xl border bg-white p-2"><QRCodeSVG value={url} size={82} level="M" /></div><div className="min-w-0 flex-1"><span className={`inline-block rounded-full px-2 py-1 text-[9px] font-black ${shop.status === 'CLAIMED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{shop.status}</span><b className="mt-2 block font-mono text-sm">{shop.publicCode}</b><span className="block text-[10px] text-slate-500">{floor?.name || 'Ground'} · Unit {shop.unitNumber}</span><span className="mt-2 block truncate text-xs font-bold text-slate-800">{business?.name || 'Ready for tenant claim'}</span></div></div>
           <div className="mt-3 flex gap-2"><a href={url} target="_blank" rel="noreferrer" className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border text-[10px] font-black">Open <ExternalLink className="h-3 w-3" /></a>{shop.status === 'AVAILABLE' && <button onClick={async () => { try { const invite = await api<{ invitationToken: string }>(`/commerce/shops/${shop.id}/invitation`, { method: 'POST', body: '{}', offlineFallback: false }); window.prompt('Private invitation - share only with this tenant. Expires in 7 days; replaces any previous invitation.', `${publicUrl}/claim-shop?shop=${encodeURIComponent(shop.publicCode)}#invite=${encodeURIComponent(invite.invitationToken)}`); } catch (e) { window.alert((e as Error).message); } }} className="inline-flex h-9 flex-1 items-center justify-center rounded-xl bg-emerald-600 text-[10px] font-black text-white">Invite tenant</button>}</div>
         </article>;
       })}</div>
@@ -241,22 +292,24 @@ function MiniDark({ label, value }: { label: string; value: string }) { return <
 
 function Units({ rows, propertyById }: { rows: UnitRow[]; propertyById: Map<string, PropertyRow> }) {
   if (!rows.length) return <Panel><Empty title="No units" body="Add the first unit to the selected property." /></Panel>;
-  return <Panel><div className="divide-y divide-slate-100">{rows.map((u) => <div key={u.id} className="py-3 flex items-center gap-3"><div className="h-10 w-10 rounded-xl bg-slate-100 grid place-items-center"><Home className="h-5 w-5 text-slate-500" /></div><div className="flex-1 min-w-0"><b className="block">Unit {u.unitNumber}</b><span className="text-xs text-slate-500">{propertyById.get(u.propertyId)?.name}{u.type ? ` � ${u.type}` : ''}{u.floor ? ` � floor ${u.floor}` : ''}</span></div><div className="text-right"><b className="text-sm">{money(u.rentAmount ?? 0, u.currency ?? 'TZS')}</b><span className="block"><UnitPill status={u.status ?? 'vacant'} /></span></div></div>)}</div></Panel>;
+  return <Panel><div className="divide-y divide-slate-100">{rows.map((u) => <div key={u.id} className="py-3 flex items-center gap-3"><div className="h-10 w-10 rounded-xl bg-slate-100 grid place-items-center"><Home className="h-5 w-5 text-slate-500" /></div><div className="flex-1 min-w-0"><b className="block">Unit {u.unitNumber}</b><span className="text-xs text-slate-500">{propertyById.get(u.propertyId)?.name}{u.type ? ` · ${u.type}` : ''}{u.floor ? ` · floor ${u.floor}` : ''}</span></div><div className="text-right"><b className="text-sm">{money(u.rentAmount ?? 0, u.currency ?? 'TZS')}</b><span className="block"><UnitPill status={u.status ?? 'vacant'} /></span></div></div>)}</div></Panel>;
 }
 
 function Tenants({ rows, unitById, propertyById, payments }: { rows: TenantRow[]; unitById: Map<string, UnitRow>; propertyById: Map<string, PropertyRow>; payments: PaymentRow[] }) {
   if (!rows.length) return <Panel><Empty title="No tenants" body="Add a tenant and assign them to a unit." /></Panel>;
-  return <Panel><div className="divide-y divide-slate-100">{rows.map((t) => { const u = t.unitId ? unitById.get(t.unitId) : undefined; const paid = payments.filter((p) => p.tenantId === t.id).reduce((s, p) => s + Number(p.amount || 0), 0); return <div key={t.id} className="py-3 flex items-center gap-3"><div className="h-10 w-10 rounded-full bg-blue-50 text-blue-700 grid place-items-center font-black text-xs">{t.name.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase()}</div><div className="min-w-0 flex-1"><b className="block truncate">{t.name}</b><span className="text-xs text-slate-500">{t.phone}{u ? ` � ${propertyById.get(u.propertyId)?.name ?? ''} / ${u.unitNumber}` : ' � Unassigned'}</span><span className="block text-[10px] text-slate-400">Lease {shortDate(t.leaseStart)}  {shortDate(t.leaseEnd)}</span></div><div className="text-right"><span className={`text-[10px] font-black ${t.status === 'late' ? 'text-rose-600' : 'text-emerald-600'}`}>{(t.status ?? 'active').replace('_', ' ').toUpperCase()}</span><span className="block text-xs text-slate-500 mt-1">Paid {money(paid, u?.currency ?? 'TZS')}</span></div></div>; })}</div></Panel>;
+  return <Panel><div className="divide-y divide-slate-100">{rows.map((t) => { const u = t.unitId ? unitById.get(t.unitId) : undefined; const paid = payments.filter((p) => p.tenantId === t.id).reduce((s, p) => s + Number(p.amount || 0), 0); return <div key={t.id} className="py-3 flex items-center gap-3"><div className="h-10 w-10 rounded-full bg-blue-50 text-blue-700 grid place-items-center font-black text-xs">{t.name.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase()}</div><div className="min-w-0 flex-1"><b className="block truncate">{t.name}</b><span className="text-xs text-slate-500">{t.phone}{u ? ` · ${propertyById.get(u.propertyId)?.name ?? ''} / ${u.unitNumber}` : ' · Unassigned'}</span><span className="block text-[10px] text-slate-400">Lease {shortDate(t.leaseStart)}  {shortDate(t.leaseEnd)}</span></div><div className="text-right"><span className={`text-[10px] font-black ${t.status === 'late' ? 'text-rose-600' : 'text-emerald-600'}`}>{(t.status ?? 'active').replace('_', ' ').toUpperCase()}</span><span className="block text-xs text-slate-500 mt-1">Paid {money(paid, u?.currency ?? 'TZS')}</span></div></div>; })}</div></Panel>;
 }
 
 function Payments({ rows, tenantById, unitById }: { rows: PaymentRow[]; tenantById: Map<string, TenantRow>; unitById: Map<string, UnitRow> }) {
   if (!rows.length) return <Panel><Empty title="No rent payments" body="Record a real payment when rent is received." /></Panel>;
-  return <Panel><div className="divide-y divide-slate-100">{rows.slice().sort((a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime()).map((p) => <div key={p.id} className="py-3 flex items-center gap-3"><div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center"><Receipt className="h-5 w-5" /></div><div className="flex-1"><b>{tenantById.get(p.tenantId)?.name ?? 'Tenant'}</b><span className="block text-xs text-slate-500">Unit {unitById.get(p.unitId)?.unitNumber ?? '-'} � {p.method || 'Payment'} � {p.reference || 'no reference'}</span><span className="block text-[10px] text-slate-400">For {shortDate(p.forMonth)} � paid {shortDate(p.paidAt)}</span></div><b>{money(p.amount, p.currency)}</b></div>)}</div></Panel>;
+  return <Panel><div className="divide-y divide-slate-100">{rows.slice().sort((a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime()).map((p) => <div key={p.id} className="py-3 flex items-center gap-3"><div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center"><Receipt className="h-5 w-5" /></div><div className="flex-1"><b>{tenantById.get(p.tenantId)?.name ?? 'Tenant'}</b><span className="block text-xs text-slate-500">Unit {unitById.get(p.unitId)?.unitNumber ?? '-'} · {p.method || 'Payment'} · {p.reference || 'no reference'}</span><span className="block text-[10px] text-slate-400">For {shortDate(p.forMonth)} · paid {shortDate(p.paidAt)}</span></div><b>{money(p.amount, p.currency)}</b></div>)}</div></Panel>;
 }
 
 function CreateModal({ mode, properties, units, tenants, selectedPropertyId, onClose, onSaved }: { mode: 'property' | 'unit' | 'tenant' | 'payment'; properties: PropertyRow[]; units: UnitRow[]; tenants: TenantRow[]; selectedPropertyId: string; onClose: () => void; onSaved: () => Promise<void> }) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [paymentKey] = useState(() => crypto.randomUUID());
+  const [slip, setSlip] = useState<{ id: string; code: string; status: string; invoiceReference: string; chargeId: string } | null>(null);
+  const [slipError, setSlipError] = useState('');
   const [charges, setCharges] = useState<Array<{ id: string; tenantId: string; unitId: string; period: string; amount: number; amountPaid: number; status: string }>>([]);
   useEffect(() => {
     if (mode === 'payment') void api<typeof charges>('/property/rent-charges', { offlineFallback: false }).then(setCharges).catch((e) => setError(e.message));
@@ -279,7 +332,20 @@ function CreateModal({ mode, properties, units, tenants, selectedPropertyId, onC
   const set = (key: string, value: string) => setForm((f) => ({ ...f, [key]: value }));
   const openCharges = charges.filter(charge => !['paid', 'waived'].includes(charge.status));
   const selectedCharge = openCharges.find(charge => charge.id === form.chargeId);
-  return <div className="fixed inset-0 z-50 bg-black/45 grid place-items-center p-4" onMouseDown={onClose}><div onMouseDown={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 shadow-xl"><div className="flex items-center"><h2 className="font-black capitalize">Add {mode}</h2><button onClick={onClose} className="ml-auto"><X className="h-5 w-5" /></button></div><div className="mt-4 grid gap-3">{mode === 'property' && <><Field label="Property name"><input className="control-light" value={form.name || ''} onChange={(e) => set('name', e.target.value)} /></Field><Field label="Address"><input className="control-light" value={form.address || ''} onChange={(e) => set('address', e.target.value)} /></Field><div className="grid grid-cols-2 gap-3"><Field label="City"><input className="control-light" value={form.city || ''} onChange={(e) => set('city', e.target.value)} /></Field><Field label="Type"><select className="control-light" value={form.type || 'residential'} onChange={(e) => set('type', e.target.value)}><option value="residential">Residential</option><option value="commercial">Commercial</option><option value="mixed">Mixed</option></select></Field></div>{(form.type === 'commercial' || form.type === 'mixed') && <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-[11px] leading-relaxed text-emerald-800"><b>Marketplace included.</b> KobeOS will automatically create a public property website, permanent Shop IDs and claimable storefronts as you add units.</div>}</>}{mode === 'unit' && <><Field label="Property"><select className="control-light" value={form.propertyId || ''} onChange={(e) => set('propertyId', e.target.value)}>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field><div className="grid grid-cols-2 gap-3"><Field label="Unit number"><input className="control-light" value={form.unitNumber || ''} onChange={(e) => set('unitNumber', e.target.value)} /></Field><Field label="Type"><input className="control-light" value={form.unitType || ''} onChange={(e) => set('unitType', e.target.value)} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Rent amount"><input type="number" className="control-light" value={form.rentAmount || ''} onChange={(e) => set('rentAmount', e.target.value)} /></Field><Field label="Currency"><input className="control-light" value={form.currency || 'TZS'} onChange={(e) => set('currency', e.target.value.toUpperCase())} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Floor"><input className="control-light" value={form.floor || ''} onChange={(e) => set('floor', e.target.value)} /></Field><Field label="Status"><select className="control-light" value={form.status || 'vacant'} onChange={(e) => set('status', e.target.value)}>{['vacant','occupied','turnover','maintenance','unavailable'].map((v) => <option key={v}>{v}</option>)}</select></Field></div></>}{mode === 'tenant' && <><Field label="Unit"><select className="control-light" value={form.unitId || ''} onChange={(e) => set('unitId', e.target.value)}><option value="">Unassigned</option>{units.map((u) => <option key={u.id} value={u.id}>{properties.find((p) => p.id === u.propertyId)?.name} � {u.unitNumber}</option>)}</select></Field><Field label="Tenant name"><input className="control-light" value={form.name || ''} onChange={(e) => set('name', e.target.value)} /></Field><div className="grid grid-cols-2 gap-3"><Field label="Phone"><input className="control-light" value={form.phone || ''} onChange={(e) => set('phone', e.target.value)} /></Field><Field label="Email"><input className="control-light" value={form.email || ''} onChange={(e) => set('email', e.target.value)} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Lease start"><input type="date" className="control-light" value={form.leaseStart || ''} onChange={(e) => set('leaseStart', e.target.value)} /></Field><Field label="Lease end"><input type="date" className="control-light" value={form.leaseEnd || ''} onChange={(e) => set('leaseEnd', e.target.value)} /></Field></div></>}{mode === 'payment' && <>
+  const selectedChargeId = selectedCharge?.id;
+  useEffect(() => {
+    setSlip(null); setSlipError('');
+    if (mode !== 'payment' || !selectedChargeId) return;
+    const controller = new AbortController();
+    void api<NonNullable<typeof slip>>(`/property/payment-orders/prepare/${selectedChargeId}`, {
+      method: 'POST', offlineFallback: false, signal: controller.signal,
+    }).then(order => { if (!controller.signal.aborted) setSlip(order); }).catch(reason => {
+      if (!controller.signal.aborted) setSlipError(reason instanceof Error ? reason.message : 'Could not prepare collection slip.');
+    });
+    return () => controller.abort();
+  }, [mode, selectedChargeId]);
+
+  return <div className="fixed inset-0 z-50 bg-black/45 grid place-items-center p-4" onMouseDown={onClose}><div onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={mode === 'payment' ? 'Record payment' : `Add ${mode}`} className="property-editor w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 shadow-xl"><div className="flex items-center"><h2 className="font-black capitalize">Add {mode}</h2><button type="button" aria-label="Close form" onClick={onClose} className="ml-auto"><X aria-hidden="true" className="h-5 w-5" /></button></div><div className="mt-4 grid gap-3">{mode === 'property' && <><Field label="Property name"><input className="control-light" value={form.name || ''} onChange={(e) => set('name', e.target.value)} /></Field><Field label="Address"><input className="control-light" value={form.address || ''} onChange={(e) => set('address', e.target.value)} /></Field><div className="grid grid-cols-2 gap-3"><Field label="City"><input className="control-light" value={form.city || ''} onChange={(e) => set('city', e.target.value)} /></Field><Field label="Type"><select className="control-light" value={form.type || 'residential'} onChange={(e) => set('type', e.target.value)}><option value="residential">Residential</option><option value="commercial">Commercial</option><option value="mixed">Mixed</option></select></Field></div>{(form.type === 'commercial' || form.type === 'mixed') && <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-[11px] leading-relaxed text-emerald-800"><b>Marketplace included.</b> KobeOS will automatically create a public property website, permanent Shop IDs and claimable storefronts as you add units.</div>}</>}{mode === 'unit' && <><Field label="Property"><select className="control-light" value={form.propertyId || ''} onChange={(e) => set('propertyId', e.target.value)}>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field><div className="grid grid-cols-2 gap-3"><Field label="Unit number"><input className="control-light" value={form.unitNumber || ''} onChange={(e) => set('unitNumber', e.target.value)} /></Field><Field label="Type"><input className="control-light" value={form.unitType || ''} onChange={(e) => set('unitType', e.target.value)} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Rent amount"><input type="number" className="control-light" value={form.rentAmount || ''} onChange={(e) => set('rentAmount', e.target.value)} /></Field><Field label="Currency"><input className="control-light" value={form.currency || 'TZS'} onChange={(e) => set('currency', e.target.value.toUpperCase())} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Floor"><input className="control-light" value={form.floor || ''} onChange={(e) => set('floor', e.target.value)} /></Field><Field label="Status"><select className="control-light" value={form.status || 'vacant'} onChange={(e) => set('status', e.target.value)}>{['vacant','occupied','turnover','maintenance','unavailable'].map((v) => <option key={v}>{v}</option>)}</select></Field></div></>}{mode === 'tenant' && <><Field label="Unit"><select className="control-light" value={form.unitId || ''} onChange={(e) => set('unitId', e.target.value)}><option value="">Unassigned</option>{units.map((u) => <option key={u.id} value={u.id}>{properties.find((p) => p.id === u.propertyId)?.name} · {u.unitNumber}</option>)}</select></Field><Field label="Tenant name"><input className="control-light" value={form.name || ''} onChange={(e) => set('name', e.target.value)} /></Field><div className="grid grid-cols-2 gap-3"><Field label="Phone"><input className="control-light" value={form.phone || ''} onChange={(e) => set('phone', e.target.value)} /></Field><Field label="Email"><input className="control-light" value={form.email || ''} onChange={(e) => set('email', e.target.value)} /></Field></div><div className="grid grid-cols-2 gap-3"><Field label="Lease start"><input type="date" className="control-light" value={form.leaseStart || ''} onChange={(e) => set('leaseStart', e.target.value)} /></Field><Field label="Lease end"><input type="date" className="control-light" value={form.leaseEnd || ''} onChange={(e) => set('leaseEnd', e.target.value)} /></Field></div></>}{mode === 'payment' && <>
   <Field label="Rent charge">
     <select className="control-light" value={form.chargeId || ''} onChange={event => {
       const charge = openCharges.find(row => row.id === event.target.value);
@@ -289,12 +355,21 @@ function CreateModal({ mode, properties, units, tenants, selectedPropertyId, onC
     }}>
       <option value="">Select charge</option>
       {openCharges.map(charge => <option key={charge.id} value={charge.id}>
-        {tenants.find(tenant => tenant.id === charge.tenantId)?.name} � {units.find(unit => unit.id === charge.unitId)?.unitNumber} � {charge.period} � {money(Number(charge.amount) - Number(charge.amountPaid), units.find(unit => unit.id === charge.unitId)?.currency)}
+        {tenants.find(tenant => tenant.id === charge.tenantId)?.name} · {units.find(unit => unit.id === charge.unitId)?.unitNumber} · {charge.period} · {money(Number(charge.amount) - Number(charge.amountPaid), units.find(unit => unit.id === charge.unitId)?.currency)}
       </option>)}
     </select>
   </Field>
   {!openCharges.length && <p className="text-xs text-slate-600">Create a lease, then generate rent charges in Arrears.</p>}
   {selectedCharge && <>
+    {slipError && <p role="status" className="text-xs text-amber-800">{slipError}</p>}
+    {slip && slip.chargeId === selectedCharge.id && (slip.status === 'CREATED' || slip.status === 'ACTIVE') && <PrintRentOrderControl
+      key={slip.id} code={slip.code} tenant={tenants.find(t => t.id === selectedCharge.tenantId)?.name || ''}
+      unit={units.find(u => u.id === selectedCharge.unitId)?.unitNumber || ''} invoiceReference={slip.invoiceReference}
+      active={slip.status === 'ACTIVE'} qrValue={`https://pay.kobeapptz.com/${encodeURIComponent(slip.code)}`}
+      onConfirm={async () => {
+        const updated = await api<NonNullable<typeof slip>>(`/property/payment-orders/${slip.id}/printed`, { method: 'POST', offlineFallback: false });
+        setSlip(current => current?.id === slip.id ? updated : current);
+      }} />}
     <div className="grid grid-cols-2 gap-3">
       <Field label="Amount"><input type="number" min="0.01" step="0.01" className="control-light" value={form.amount || ''} onChange={event => set('amount', event.target.value)} /></Field>
       <Field label="Paid date"><input type="date" className="control-light" value={form.paidAt || ''} onChange={event => set('paidAt', event.target.value)} /></Field>

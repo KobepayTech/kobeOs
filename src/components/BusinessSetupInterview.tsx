@@ -1,3 +1,4 @@
+import { useKobeCopy } from "@/lib/kobe-language";
 import { useState } from "react";
 import { ArrowRight, MessageCircle, Sparkles } from "lucide-react";
 import { BUNDLES } from "@/os/bundles";
@@ -18,7 +19,7 @@ export default function BusinessSetupInterview({
   finish,
   busy,
   initialQuestion = 0,
-  finishLabel = "Prepare my workspace",
+  finishLabel,
 }: {
   profile: SetupProfile;
   change: (profile: SetupProfile) => void;
@@ -27,6 +28,7 @@ export default function BusinessSetupInterview({
   initialQuestion?: number;
   finishLabel?: string;
 }) {
+  const t = useKobeCopy();
   const [question, setQuestion] = useState(initialQuestion);
   const [explaining, setExplaining] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -40,13 +42,13 @@ export default function BusinessSetupInterview({
   const selected = profile.services ?? [recommended];
   const name = profile.displayName?.trim();
   const questions = [
-    "Hi! What name should I call you?",
-    `Thanks, ${name || "there"}. What kind of name is that?`,
-    "What name should appear on your business documents?",
-    "How many employees are on your team?",
-    "What kind of business are you setting up?",
-    "Which services would help you run your business?",
-    "What details should I use for this workspace?",
+    t("Hi! What name should I call you?", "Habari! Ungependa nikuitaje?"),
+    t(`Thanks, ${name || "there"}. What kind of name is that?`, `Asante${name ? ", " + name : ""}. Hilo ni jina la aina gani?`),
+    t("What name should appear on your business documents?", "Ni jina gani litumike kwenye nyaraka za biashara yako?"),
+    t("How many employees are on your team?", "Una wafanyakazi wangapi kwenye timu yako?"),
+    t("What kind of business are you setting up?", "Unaandaa biashara ya aina gani?"),
+    t("Which services would help you run your business?", "Ni huduma gani zitakusaidia kuendesha biashara yako?"),
+    t("What details should I use for this workspace?", "Nitumie taarifa gani kwa eneo hili la kazi?"),
   ];
   const textField = (
     key:
@@ -85,7 +87,7 @@ export default function BusinessSetupInterview({
       <div className="flex items-center gap-3">
         <Sparkles className="text-emerald-300" size={22} />
         <p className="text-sm text-slate-400">
-          Kobe AI · Question {question + 1} of {questions.length}
+          Kobe AI · {t("Question", "Swali")} {question + 1} / {questions.length}
         </p>
       </div>
       <p className="text-xl font-semibold" aria-live="polite">
@@ -93,14 +95,14 @@ export default function BusinessSetupInterview({
       </p>
       <fieldset disabled={busy} className="space-y-4">
         {question === 0 &&
-          textField("displayName", "Name or nickname", 120, true)}
+          textField("displayName", t("Name or nickname", "Jina au jina la utani"), 120, true)}
         {question === 1 && (
           <div className="space-y-2">
             {(
               [
-                ["personal", "My personal name"],
-                ["business", "My business name"],
-                ["username", "A username or nickname"],
+                ["personal", t("My personal name", "Jina langu")],
+                ["business", t("My business name", "Jina la biashara yangu")],
+                ["username", t("A username or nickname", "Jina la mtumiaji au la utani")],
               ] as const
             ).map(([value, label]) => (
               <label
@@ -133,12 +135,12 @@ export default function BusinessSetupInterview({
               receipts should say KobeTech or another documented name, enter
               that name here. You can leave it blank.
             </p>
-            {textField("documentName", "Document name (optional)", 120)}
+            {textField("documentName", t("Document name (optional)", "Jina kwenye nyaraka (si lazima)"), 120)}
           </>
         )}
         {question === 3 && (
           <label className="block space-y-1 text-sm text-slate-300">
-            <span>Employees (enter 0 if you work alone)</span>
+            <span>{t("Employees (enter 0 if you work alone)", "Wafanyakazi (andika 0 kama unafanya kazi peke yako)")}</span>
             <input
               type="number"
               min={0}
@@ -172,7 +174,7 @@ export default function BusinessSetupInterview({
                 </button>
               ))}
             </div>
-            {textField("businessName", "Workspace or trading name", 120, true)}
+            {textField("businessName", t("Workspace or trading name", "Jina la eneo kazi au la biashara"), 120, true)}
           </>
         )}
         {question === 5 && (
@@ -231,18 +233,18 @@ export default function BusinessSetupInterview({
               className="text-sm text-emerald-300"
               onClick={() => setShowAll(!showAll)}
             >
-              {showAll ? "Show recommended services" : "See all services"}
+              {showAll ? t("Show recommended services", "Onyesha huduma zinazopendekezwa") : t("See all services", "Angalia huduma zote")}
             </button>
           </>
         )}
         {question === 6 && (
           <div className="grid gap-3 sm:grid-cols-2">
-            {textField("location", "Business location", 160)}
-            {textField("phone", "Business phone", 40)}
-            {textField("currency", "Currency code", 3, true)}
-            {textField("timezone", "Business timezone", 80, true)}
+            {textField("location", t("Business location", "Mahali biashara ilipo"), 160)}
+            {textField("phone", t("Business phone", "Simu ya biashara"), 40)}
+            {textField("currency", t("Currency code", "Msimbo wa sarafu"), 3, true)}
+            {textField("timezone", t("Business timezone", "Saa za eneo la biashara"), 80, true)}
             <label className="block space-y-1 text-sm text-slate-300">
-              Agent language
+              {t("Agent language", "Lugha ya msaidizi")}
               <select
                 className={input}
                 value={profile.language}
@@ -262,10 +264,10 @@ export default function BusinessSetupInterview({
           disabled={busy || question === 0}
           onClick={() => setQuestion((q) => q - 1)}
         >
-          Back
+          {t("Back", "Rudi")}
         </button>
         <button disabled={busy} className={nextButton}>
-          {question === questions.length - 1 ? finishLabel : "Continue"}{" "}
+          {question === questions.length - 1 ? finishLabel ?? t("Prepare my workspace", "Andaa eneo langu la kazi") : t("Continue", "Endelea")}{" "}
           <ArrowRight size={18} />
         </button>
       </div>

@@ -1,3 +1,5 @@
+import { LanguageSettingsSection } from '@/components/LanguageChoices';
+import { useKobeCopy } from '@/lib/kobe-language';
 import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import * as icons from 'lucide-react';
@@ -9,28 +11,30 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { getToken, API_BASE } from '@/lib/api';
 import UpdateManager from '@/components/UpdateManager';
 
-type Tab = 'appearance' | 'desktop' | 'taskbar' | 'notifications' | 'system' | 'network' | 'apps' | 'subscription';
+type Tab = 'language' | 'appearance' | 'desktop' | 'taskbar' | 'notifications' | 'system' | 'network' | 'apps' | 'subscription';
 
 export default function Settings() {
   const { settings, updateSettings, pinApp, unpinApp } = useOSStore();
   const [tab, setTab] = useState<Tab>('appearance');
+  const t = useKobeCopy();
 
   const tabs: { key: Tab; label: string; icon: LucideIcon }[] = [
-    { key: 'appearance', label: 'Appearance', icon: icons.Palette },
-    { key: 'desktop', label: 'Desktop', icon: icons.Monitor },
-    { key: 'taskbar', label: 'Taskbar', icon: icons.Layout },
-    { key: 'notifications', label: 'Notifications', icon: icons.Bell },
-    { key: 'system', label: 'System', icon: icons.Cpu },
-    { key: 'network', label: 'Network', icon: icons.Wifi },
-    { key: 'apps', label: 'Apps', icon: icons.Grid3x3 },
-    { key: 'subscription', label: 'Subscription', icon: icons.CreditCard },
+    { key: 'appearance', label: t('Appearance', 'Mwonekano'), icon: icons.Palette },
+    { key: 'language', label: t('Language', 'Lugha'), icon: icons.Globe },
+    { key: 'desktop', label: t('Desktop', 'Eneo kazi'), icon: icons.Monitor },
+    { key: 'taskbar', label: t('Taskbar', 'Upau wa kazi'), icon: icons.Layout },
+    { key: 'notifications', label: t('Notifications', 'Arifa'), icon: icons.Bell },
+    { key: 'system', label: t('System', 'Mfumo'), icon: icons.Cpu },
+    { key: 'network', label: t('Network', 'Mtandao'), icon: icons.Wifi },
+    { key: 'apps', label: t('Apps', 'Programu'), icon: icons.Grid3x3 },
+    { key: 'subscription', label: t('Subscription', 'Usajili'), icon: icons.CreditCard },
   ];
 
   return (
     <div className="flex h-full text-sm text-os-text-primary bg-[#0f172a]">
       {/* Sidebar */}
       <div className="w-52 border-r border-white/[0.08] flex flex-col bg-[#0f172a]">
-        <div className="p-3 text-lg font-semibold">Settings</div>
+        <div className="p-3 text-lg font-semibold">{t('Settings', 'Mipangilio')}</div>
         <div className="flex flex-col gap-0.5 px-2">
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -59,6 +63,7 @@ export default function Settings() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.15 }}
         >
+          {tab === 'language' && <LanguageSettingsSection />}
           {tab === 'appearance' && <AppearanceTab settings={settings} updateSettings={updateSettings} />}
           {tab === 'desktop' && <DesktopTab settings={settings} updateSettings={updateSettings} />}
           {tab === 'taskbar' && <TaskbarTab settings={settings} updateSettings={updateSettings} />}

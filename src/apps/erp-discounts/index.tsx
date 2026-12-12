@@ -20,7 +20,7 @@ function deriveStatus(startDate: string | null, endDate: string | null): Status 
 }
 import {
   Percent, Tag, ShoppingBag, Ticket, Plus, Search, Copy, CheckCircle2,
-  Clock, Trash2, Edit, ArrowRight, Gift, TrendingUp, X, Zap
+  Clock, Gift, TrendingUp, X, Zap
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,9 +32,9 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 type Status = 'Active' | 'Scheduled' | 'Expired';
-type DiscountType = 'Percentage' | 'Fixed' | 'BuyXGetY' | 'Bundle';
+type DiscountType = 'Percentage' | 'Fixed' | 'BuyXGetY';
 
-interface Rule { id: number; name: string; type: DiscountType; value: string; products: string; startDate: string; endDate: string; status: Status; usageCount: number; }
+interface Rule { id: number; name: string; type: DiscountType; value: string; products: string; startDate: string; endDate: string; status: Status; usageCount: number | null; }
 interface Campaign { id: number; name: string; description: string; productsCount: number; startDate: string; endDate: string; status: Status; salesLift: string; redemptions: number; gradient: string; }
 interface Coupon { id: number; code: string; type: string; discount: string; usage: number; limit: number; expiry: string; status: Status; }
 
@@ -74,7 +74,7 @@ function KPICard({ icon: Icon, label, value, sub }: { icon: React.ComponentType<
   );
 }
 
-const ruleHeaders = ['Rule Name', 'Type', 'Value', 'Products', 'Start Date', 'End Date', 'Status', 'Usage', 'Actions'];
+const ruleHeaders = ['Rule Name', 'Type', 'Value', 'Products', 'Start Date', 'End Date', 'Status'];
 const couponHeaders = ['Code', 'Type', 'Discount', 'Usage / Limit', 'Expiry', 'Status', ''];
 
 function TableCard({ children, height = 'h-[500px]' }: { children: React.ReactNode; height?: string }) {
@@ -109,7 +109,6 @@ function Row({ children, i }: { children: React.ReactNode; i: number }) {
 
 export default function DiscountsPromotions() {
   const [activeTab, setActiveTab] = useState('rules');
-  const [showAddRule, setShowAddRule] = useState(false);
   const [showCreateCampaign, setShowCreateCampaign] = useState(false);
   const [couponSearch, setCouponSearch] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -120,14 +119,18 @@ export default function DiscountsPromotions() {
   const [liveCoupons, setLiveCoupons] = useState<Coupon[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [campaign, setCampaign] = useState({ name: '', description: '', start: '', end: '' });
 
   const reloadAll = useCallback(async () => {
+    setLoadState('loading');
     try {
       const [rules, cps, cmps] = await Promise.all([
-        api<BackendRule[]>('/discounts/rules'),
-        api<BackendCoupon[]>('/discounts/coupons'),
-        api<BackendCampaign[]>('/discounts/campaigns'),
+        api<BackendRule[]>('/discounts/rules', { offlineFallback: false }),
+        api<BackendCoupon[]>('/discounts/coupons', { offlineFallback: false }),
+        api<BackendCampaign[]>('/discounts/campaigns', { offlineFallback: false }),
       ]);
+      if (![rules, cps, cmps].every(Array.isArray)) throw new Error('The discounts service returned an unexpected response.');
       setLiveRules(rules.map((r, i) => ({
         id: i + 1,
         name: r.name,
@@ -136,8 +139,8 @@ export default function DiscountsPromotions() {
         products: r.productScope || 'All',
         startDate: r.startDate ? r.startDate.slice(0, 10) : '',
         endDate: r.endDate ? r.endDate.slice(0, 10) : '',
-        status: deriveStatus(r.startDate, r.endDate),
-        usageCount: 0,
+        status: r.status === 'Expired' ? 'Expired' : deriveStatus(r.startDate, r.endDate),
+        usageCount: null,
       })));
       setLiveCoupons(cps.map((c, i) => ({
         id: i + 1,
@@ -156,12 +159,14 @@ export default function DiscountsPromotions() {
         productsCount: 0,
         startDate: c.startDate.slice(0, 10),
         endDate: c.endDate.slice(0, 10),
-        status: deriveStatus(c.startDate, c.endDate),
-        salesLift: '+0%',
+        status: c.status === 'Expired' ? 'Expired' : deriveStatus(c.startDate, c.endDate),
+        salesLift: '—',
         redemptions: 0,
         gradient: ['from-orange-500 to-red-600', 'from-blue-500 to-indigo-600', 'from-violet-500 to-purple-600', 'from-emerald-500 to-teal-600', 'from-amber-500 to-orange-600'][i % 5],
       })));
+      setLoadState('ready');
     } catch (reason) {
+      setLoadState('unavailable');
       setLiveRules([]);
       setLiveCampaigns([]);
       setLiveCoupons([]);
@@ -187,8 +192,8 @@ export default function DiscountsPromotions() {
   const [stackable, setStackable] = useState(false);
 
   // Coupon generator state
-  const [couponPrefix, setCouponPrefix] = useState('');
-  const [couponCount, setCouponCount] = useState('10');
+  const [couponCode, setCouponCode] = useState('');
+  const [couponLimit, setCouponLimit] = useState('1');
   const [couponType, setCouponType] = useState('Percentage');
   const [couponValue, setCouponValue] = useState('');
   const [couponExpiry, setCouponExpiry] = useState('');
@@ -200,13 +205,15 @@ export default function DiscountsPromotions() {
 
   const handleSaveDiscount = useCallback(async () => {
     setSaveError(null);
+    if (loadState !== 'ready') { setSaveError('Reconnect before saving prices.'); return; }
+    if (startDate && endDate && endDate < startDate) { setSaveError('The end date must be on or after the start date.'); return; }
     if (!discountName.trim()) { setSaveError('Discount name is required'); return; }
-    const value = parseFloat(discountValue);
-    if (isNaN(value) || value < 0) { setSaveError('Value must be a non-negative number'); return; }
+    const value = discountValue.trim() ? Number(discountValue) : NaN;
+    if (!Number.isFinite(value) || value < 0 || (discountType === 'Percentage' && value > 100)) { setSaveError('Enter a valid discount value (percentage from 0 to 100).'); return; }
     setSaving(true);
     try {
       await api('/discounts/rules', {
-        method: 'POST',
+        method: 'POST', offlineFallback: false,
         body: JSON.stringify({
           name: discountName.trim(),
           type: discountType === 'Fixed' ? 'Fixed' : discountType === 'BuyXGetY' ? 'BOGO' : 'Percentage',
@@ -225,7 +232,42 @@ export default function DiscountsPromotions() {
     } finally {
       setSaving(false);
     }
-  }, [discountName, discountType, discountValue, productScope, customerScope, startDate, endDate, reloadAll]);
+  }, [discountName, discountType, discountValue, productScope, customerScope, startDate, endDate, reloadAll, loadState]);
+
+  const createCoupon = async () => {
+    const value = couponValue.trim() ? Number(couponValue) : NaN;
+    const usageLimit = Number(couponLimit);
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(couponCode.trim()) || !Number.isFinite(value) || value < 0
+      || (couponType === 'Percentage' && value > 100) || !Number.isSafeInteger(usageLimit) || usageLimit < 1) {
+      setSaveError('Enter a coupon code, valid discount, and a usage limit of at least one.');
+      return;
+    }
+    setSaving(true); setSaveError(null);
+    try {
+      await api('/discounts/coupons', { method: 'POST', offlineFallback: false,
+        body: JSON.stringify({ code: couponCode.trim().toUpperCase(), type: couponType, value, usageLimit,
+          expiresAt: couponExpiry ? `${couponExpiry}T23:59:59Z` : undefined }) });
+      setCouponCode(''); setCouponValue(''); setCouponExpiry('');
+      await reloadAll();
+    } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not create the coupon.'); }
+    finally { setSaving(false); }
+  };
+
+  const createCampaign = async () => {
+    if (!campaign.name.trim() || !campaign.start || !campaign.end || campaign.end < campaign.start) {
+      setSaveError('Enter a campaign name and a valid date range.');
+      return;
+    }
+    setSaving(true); setSaveError(null);
+    try {
+      await api('/discounts/campaigns', { method: 'POST', offlineFallback: false,
+        body: JSON.stringify({ name: campaign.name.trim(), description: campaign.description.trim(),
+          startDate: `${campaign.start}T00:00:00Z`, endDate: `${campaign.end}T23:59:59Z` }) });
+      setShowCreateCampaign(false); setCampaign({ name: '', description: '', start: '', end: '' });
+      await reloadAll();
+    } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not create the campaign.'); }
+    finally { setSaving(false); }
+  };
 
   const handleCopy = (code: string) => {
     navigator.clipboard?.writeText(code);
@@ -234,6 +276,7 @@ export default function DiscountsPromotions() {
   };
 
   const [now] = useState(() => Date.now());
+  const reported = (n: number) => loadState === 'ready' ? n.toLocaleString() : '—';
   const campaignProgress = (c: Campaign) => {
     if (c.status === 'Scheduled') return 0;
     const p = Math.min(100, Math.max(0, ((now - new Date(c.startDate).getTime()) / (new Date(c.endDate).getTime() - new Date(c.startDate).getTime())) * 100));
@@ -256,18 +299,22 @@ export default function DiscountsPromotions() {
           <h1 className="text-2xl font-bold">Discounts & Promotions</h1>
           <p className="text-slate-400 text-sm mt-1">Manage pricing rules, campaigns, and coupon codes</p>
         </div>
-        <Button onClick={() => setShowAddRule(true)} className="bg-violet-600 hover:bg-violet-700 text-white">
-          <Plus className="w-4 h-4 mr-2" /> Add Rule
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="ghost" disabled={loadState === 'loading'} onClick={() => { setSaveError(null); void reloadAll(); }}>Refresh</Button>
+          <Button onClick={() => setActiveTab('create')} disabled={loadState !== 'ready'} className="bg-violet-600 hover:bg-violet-700 text-white">
+            <Plus className="w-4 h-4 mr-2" /> Add Rule
+          </Button>
+        </div>
       </div>
 
+      {saveError && !showCreateCampaign && <p role="alert" className="mb-3 text-sm text-rose-300">{saveError}</p>}
       {/* KPI Cards */}
       <div className="grid grid-cols-5 gap-4 mb-6">
-        <KPICard icon={Tag} label="Active Discounts" value="12" sub="rules running" />
-        <KPICard icon={ShoppingBag} label="Active Campaigns" value="3" sub="promotions live" />
-        <KPICard icon={Ticket} label="Coupons Issued" value="245" sub="87 redeemed" />
-        <KPICard icon={Percent} label="Revenue Impact" value="TSh -1.2M" sub="discounts given" />
-        <KPICard icon={TrendingUp} label="Sales Lift" value="+18%" sub="from promotions" />
+        <KPICard icon={Tag} label="Active Discounts" value={reported(liveRules.filter(r => r.status === 'Active').length)} sub="rules running" />
+        <KPICard icon={ShoppingBag} label="Active Campaigns" value={reported(liveCampaigns.filter(c => c.status === 'Active').length)} sub="promotions live" />
+        <KPICard icon={Ticket} label="Coupon Codes" value={reported(liveCoupons.length)} sub={loadState === 'ready' ? `${reported(liveCoupons.reduce((total, c) => total + c.usage, 0))} reported redemptions` : 'Not available'} />
+        <KPICard icon={Percent} label="Revenue Impact" value="—" sub="Not reported by this service" />
+        <KPICard icon={TrendingUp} label="Sales Lift" value="—" sub="Not reported by this service" />
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -298,14 +345,7 @@ export default function DiscountsPromotions() {
                   <td className="py-3 px-4 text-slate-400">{rule.startDate}</td>
                   <td className="py-3 px-4 text-slate-400">{rule.endDate}</td>
                   <td className="py-3 px-4"><StatusBadge status={rule.status} /></td>
-                  <td className="py-3 px-4 text-slate-300">{rule.usageCount}</td>
-                  <td className="py-3 px-4">
-                    <div className="flex gap-1">
-                      <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400 hover:text-white"><Edit className="w-3.5 h-3.5" /></Button>
-                      <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></Button>
-                    </div>
-                  </td>
-                </Row>
+                  </Row>
               ))}
             </tbody>
           </TableCard>
@@ -314,8 +354,8 @@ export default function DiscountsPromotions() {
         {/* Tab 2: Campaigns */}
         <TabsContent value="campaigns">
           <div className="flex justify-between items-center mb-4">
-            <p className="text-slate-400 text-sm">{liveCampaigns.length} campaigns total</p>
-            <Button onClick={() => setShowCreateCampaign(true)} size="sm" className="bg-violet-600 hover:bg-violet-700"><Plus className="w-4 h-4 mr-2" /> Create Campaign</Button>
+            <p className="text-slate-400 text-sm">{reported(liveCampaigns.length)} campaigns total</p>
+            <Button onClick={() => { setSaveError(null); setShowCreateCampaign(true); }} disabled={loadState !== 'ready'} size="sm" className="bg-violet-600 hover:bg-violet-700"><Plus className="w-4 h-4 mr-2" /> Create Campaign</Button>
           </div>
           <div className="space-y-4">
             {liveCampaigns.map(c => (
@@ -331,11 +371,8 @@ export default function DiscountsPromotions() {
                   <div className="p-4">
                     <div className="grid grid-cols-4 gap-4 mb-4">
                       {[
-                        ['Products', String(c.productsCount)],
-                        ['Duration', `${c.startDate} — ${c.endDate}`],
-                        ['Sales Lift', c.salesLift, 'text-emerald-400'],
-                        ['Redemptions', c.redemptions.toLocaleString()],
-                      ].map(([label, val, cls]) => (
+                                                ['Duration', `${c.startDate} — ${c.endDate}`],
+                                                                      ].map(([label, val, cls]) => (
                         <div key={label}>
                           <p className="text-slate-500 text-xs uppercase">{label}</p>
                           <p className={`font-semibold text-sm mt-0.5 ${cls || 'text-white'}`}>{val}</p>
@@ -393,11 +430,11 @@ export default function DiscountsPromotions() {
           {/* Generate Coupon Form */}
           <Card className="bg-[#13131f] border-white/[0.06] mt-4">
             <CardContent className="p-4">
-              <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2"><Plus className="w-4 h-4 text-violet-400" /> Generate New Coupons</h3>
+              <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2"><Plus className="w-4 h-4 text-violet-400" /> Create a coupon</h3>
               <div className="grid grid-cols-5 gap-3 items-end">
                 {([
-                  { label: 'Prefix', value: couponPrefix, onChange: setCouponPrefix, placeholder: 'e.g. SALE' },
-                  { label: 'Count', value: couponCount, onChange: setCouponCount, type: 'number' },
+                  { label: 'Code', value: couponCode, onChange: setCouponCode, placeholder: 'e.g. SALE10' },
+                  { label: 'Usage limit', value: couponLimit, onChange: setCouponLimit, type: 'number' },
                   { label: 'Value', value: couponValue, onChange: setCouponValue, placeholder: 'e.g. 15' },
                 ] as Array<{ label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: string }>).map(f => (
                   <div key={f.label}>
@@ -421,7 +458,8 @@ export default function DiscountsPromotions() {
                     <label className="text-xs text-slate-400 block mb-1">Expiry</label>
                     <Input value={couponExpiry} onChange={e => setCouponExpiry(e.target.value)} type="date" className="bg-[#0a0a1a] border-white/[0.06] text-white" />
                   </div>
-                  <Button className="bg-violet-600 hover:bg-violet-700"><ArrowRight className="w-4 h-4" /></Button>
+                  <Button type="button" disabled={saving || loadState !== 'ready'} onClick={() => void createCoupon()}
+                    className="bg-violet-600 hover:bg-violet-700">Create coupon</Button>
                 </div>
               </div>
             </CardContent>
@@ -445,7 +483,7 @@ export default function DiscountsPromotions() {
                         <Select value={discountType} onValueChange={v => setDiscountType(v as DiscountType)}>
                           <SelectTrigger className="bg-[#0a0a1a] border-white/[0.06] text-white"><SelectValue /></SelectTrigger>
                           <SelectContent className="bg-[#1a1a2e] border-white/[0.06]">
-                            {['Percentage', 'Fixed', 'BuyXGetY', 'Bundle'].map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            {['Percentage', 'Fixed', 'BuyXGetY'].map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
                           </SelectContent>
                         </Select>
                       </div>
@@ -509,11 +547,10 @@ export default function DiscountsPromotions() {
                 </Card>
               ))}
               <div className="flex gap-3 items-center">
-                <Button onClick={handleSaveDiscount} disabled={saving} className="bg-violet-600 hover:bg-violet-700 text-white px-6">
+                <Button onClick={handleSaveDiscount} disabled={saving || loadState !== 'ready'} className="bg-violet-600 hover:bg-violet-700 text-white px-6">
                   {saving ? 'Saving…' : 'Save Discount'}
                 </Button>
                 <Button variant="ghost" className="text-slate-400 hover:text-white" onClick={() => { setDiscountName(''); setDiscountValue(''); setStartDate(''); setEndDate(''); }}>Cancel</Button>
-                {saveError && <span className="text-xs text-rose-400">{saveError}</span>}
               </div>
             </div>
 
@@ -564,74 +601,31 @@ export default function DiscountsPromotions() {
         </TabsContent>
       </Tabs>
 
-      {/* Add Rule Dialog */}
-      <Dialog open={showAddRule} onOpenChange={setShowAddRule}>
-        <DialogContent className="bg-[#13131f] border-white/[0.06] text-white max-w-lg">
-          <DialogHeader><DialogTitle className="flex items-center gap-2"><Plus className="w-5 h-5 text-violet-400" /> Add Discount Rule</DialogTitle></DialogHeader>
-          <div className="space-y-4 pt-2">
-            {[{ l: 'Rule Name', p: 'e.g. Holiday Special' }, { l: 'Value', p: 'e.g. 15' }].map(f => (
-              <div key={f.l}>
-                <label className="text-xs text-slate-400 block mb-1">{f.l}</label>
-                <Input placeholder={f.p} className="bg-[#0a0a1a] border-white/[0.06] text-white" />
-              </div>
-            ))}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Type</label>
-                <Select defaultValue="Percentage">
-                  <SelectTrigger className="bg-[#0a0a1a] border-white/[0.06] text-white"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-[#1a1a2e] border-white/[0.06]">
-                    {['Percentage', 'Fixed', 'BuyXGetY', 'Bundle'].map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Applies To</label>
-                <Select defaultValue="All">
-                  <SelectTrigger className="bg-[#0a0a1a] border-white/[0.06] text-white"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-[#1a1a2e] border-white/[0.06]">
-                    {['All Products', 'Electronics', 'Clothing', 'Food Items'].map(o => <SelectItem key={o} value={o.split(' ')[0]}>{o}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              {['Start Date', 'End Date'].map(l => (
-                <div key={l}>
-                  <label className="text-xs text-slate-400 block mb-1">{l}</label>
-                  <Input type="date" className="bg-[#0a0a1a] border-white/[0.06] text-white" />
-                </div>
-              ))}
-            </div>
-            <div className="flex gap-3 pt-2">
-              <Button className="bg-violet-600 hover:bg-violet-700 flex-1">Create Rule</Button>
-              <Button variant="ghost" onClick={() => setShowAddRule(false)} className="text-slate-400">Cancel</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
       {/* Create Campaign Dialog */}
       <Dialog open={showCreateCampaign} onOpenChange={setShowCreateCampaign}>
         <DialogContent className="bg-[#13131f] border-white/[0.06] text-white max-w-lg">
           <DialogHeader><DialogTitle className="flex items-center gap-2"><ShoppingBag className="w-5 h-5 text-violet-400" /> Create Campaign</DialogTitle></DialogHeader>
           <div className="space-y-4 pt-2">
-            {[{ l: 'Campaign Name', p: 'e.g. Summer Splash' }, { l: 'Description', p: 'Brief description...' }].map(f => (
-              <div key={f.l}>
-                <label className="text-xs text-slate-400 block mb-1">{f.l}</label>
-                <Input placeholder={f.p} className="bg-[#0a0a1a] border-white/[0.06] text-white" />
-              </div>
-            ))}
+            <label className="block text-xs text-slate-300">
+              Campaign name
+              <Input value={campaign.name} maxLength={120} onChange={e => setCampaign({ ...campaign, name: e.target.value })} />
+            </label>
+            <label className="block text-xs text-slate-300">
+              Description
+              <Input value={campaign.description} onChange={e => setCampaign({ ...campaign, description: e.target.value })} />
+            </label>
             <div className="grid grid-cols-2 gap-4">
-              {['Start Date', 'End Date'].map(l => (
-                <div key={l}>
-                  <label className="text-xs text-slate-400 block mb-1">{l}</label>
-                  <Input type="date" className="bg-[#0a0a1a] border-white/[0.06] text-white" />
-                </div>
-              ))}
+              <label className="text-xs text-slate-300">Start date
+                <Input type="date" value={campaign.start} onChange={e => setCampaign({ ...campaign, start: e.target.value })} />
+              </label>
+              <label className="text-xs text-slate-300">End date
+                <Input type="date" value={campaign.end} onChange={e => setCampaign({ ...campaign, end: e.target.value })} />
+              </label>
             </div>
+            {saveError && <p role="alert" className="text-xs text-rose-300">{saveError}</p>}
             <div className="flex gap-3 pt-2">
-              <Button className="bg-violet-600 hover:bg-violet-700 flex-1">Create Campaign</Button>
+              <Button type="button" disabled={saving || loadState !== 'ready'} onClick={() => void createCampaign()}
+                className="bg-violet-600 hover:bg-violet-700 flex-1">Create Campaign</Button>
               <Button variant="ghost" onClick={() => setShowCreateCampaign(false)} className="text-slate-400">Cancel</Button>
             </div>
           </div>

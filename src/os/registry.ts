@@ -3,6 +3,7 @@ import { installedApps } from './module-installer';
 import { manifest as file_manager } from '@/apps/file-manager/manifest';
 import { manifest as terminal } from '@/apps/terminal/manifest';
 import { manifest as settings } from '@/apps/settings/manifest';
+import { manifest as subscriptions } from '@/apps/subscriptions/manifest';
 import { manifest as system_settings } from '@/apps/system-settings/manifest';
 import { manifest as calculator } from '@/apps/calculator/manifest';
 import { manifest as text_editor } from '@/apps/text-editor/manifest';
@@ -98,7 +99,7 @@ import { manifest as kobe_commerce } from '@/apps/kobe-commerce/manifest';
 /** Every module compiled into this KobeOS build. */
 export const appCatalogue = [
   kobe_home,
-  file_manager, terminal, settings, system_settings, calculator, text_editor, notepad,
+  file_manager, terminal, settings, subscriptions, system_settings, calculator, text_editor, notepad,
   calendar, clock, task_manager, package_manager, app_store, backup_restore, tasks, notes,
   spreadsheet, presentation, draw, kanban, password_manager, media_player,
   image_viewer, music_studio, camera, screen_recorder, browser, email, chat,

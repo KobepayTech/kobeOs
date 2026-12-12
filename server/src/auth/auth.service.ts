@@ -69,6 +69,31 @@ export class AuthService {
     return this.issue(user.id, user.email, user.displayName, user.role, user.phone);
   }
 
+  async verifiedPhoneSession(phone: string, signupName: string | null): Promise<IssuedTokens> {
+    // Only accounts created for this verified-phone login may use SMS as
+    // their sole credential. Do not let it replace a legacy password or MFA.
+    const email = `verified_${sha256(phone)}@phone.kobeos.local`;
+    let user = await this.users.findByPhone(phone);
+    const legacyForms = [phone.slice(1), ...(phone.startsWith('+255') ? ['0' + phone.slice(4)] : [])];
+    if (!user && (await Promise.all(legacyForms.map(value => this.users.findByPhone(value)))).some(Boolean)) {
+      throw new ConflictException('Use your existing sign-in method for this account.');
+    }
+    if (user && (user.email !== email || user.role !== 'user')) {
+      throw new ConflictException('Use your existing sign-in method for this account.');
+    }
+    if (user && signupName !== null) throw new ConflictException('This number already has an account. Choose Sign in.');
+    if (!user) {
+      if (signupName === null) throw new UnauthorizedException('No phone-code account found. Choose Create account or use your password.');
+      const passwordHash = await bcrypt.hash(randomBytes(32).toString('hex'), 10);
+      try { user = await this.users.create({ email, phone, displayName: signupName, passwordHash }); }
+      catch (error) {
+        if ((error as { code?: string })?.code === '23505') throw new ConflictException('This number already has an account. Choose Sign in.');
+        throw error;
+      }
+    }
+    return this.issue(user.id, user.email, user.displayName, user.role, user.phone);
+  }
+
   async login(dto: LoginDto): Promise<IssuedTokens> {
     const identifier = (dto.identifier ?? dto.email ?? dto.phone ?? '').trim();
     if (!identifier) throw new BadRequestException('Provide an email address or phone number');

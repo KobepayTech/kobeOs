@@ -3,7 +3,7 @@ import type { AppManifest } from '@/os/types';
 export const manifest: AppManifest = {
   id: 'kobetech-devops',
   name: 'Kobetech DevOps',
-  description: 'Developer portal - Module development, code commits, feature flags, deployments, issue tracking, API docs',
+  description: 'Preview workspace for release, feature-flag and issue tracking tools',
   icon: 'Code2',
   category: 'system',
   version: '1.0.0',
@@ -12,7 +12,7 @@ export const manifest: AppManifest = {
   minWidth: 400,
   minHeight: 350,
   singleton: true,
-  requiresAuth: false,
+  requiresAuth: true,
   permissions: [],
   subscriptionTier: 'pro',
   component: lazy(() => import('./index')),
