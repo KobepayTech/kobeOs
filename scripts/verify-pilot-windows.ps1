@@ -9,6 +9,37 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
+# electron-builder skips an immediate node_modules directory in a FileSet.
+# Compare the separately copied resource to the staged bundle both before
+# and after NSIS; this catches missing files before diagnosing loader errors.
+$stagedBundle = (Resolve-Path -LiteralPath './electron/server-bundle').Path
+$unpackedBundle = Join-Path (Split-Path -Parent $installerPath) 'win-unpacked/resources/server-bundle'
+$nativeDir = Join-Path $stagedBundle 'node_modules/@img/sharp-win32-x64/lib'
+$nativeFiles = @(Get-ChildItem -LiteralPath $nativeDir -File | Where-Object { $_.Extension -in '.node', '.dll' })
+if (!($nativeFiles | Where-Object Extension -eq '.node') -or !($nativeFiles | Where-Object Extension -eq '.dll')) {
+  throw 'Staging did not produce both the Windows Sharp addon and its DLLs.'
+}
+$bundleFiles = @(
+  'index.js'
+  'node_modules/sharp/package.json'
+  'node_modules/sharp/lib/index.js'
+  'node_modules/@img/sharp-win32-x64/package.json'
+  'node_modules/tesseract.js/package.json'
+) + @($nativeFiles | ForEach-Object { "node_modules/@img/sharp-win32-x64/lib/$($_.Name)" })
+function Assert-BundleCopy([string]$Destination, [string]$Stage) {
+  foreach ($file in $bundleFiles) {
+    $source = Join-Path $stagedBundle $file
+    $copy = Join-Path $Destination $file
+    if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Staged bundle missing: $file" }
+    if (!(Test-Path -LiteralPath $copy -PathType Leaf)) { throw "${Stage} bundle missing: $file" }
+    if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
+      throw "${Stage} bundle differs from staging: $file"
+    }
+  }
+  Write-Host "$Stage bundle matches staged backend and media files."
+}
+Assert-BundleCopy $unpackedBundle 'Unpacked'
+
 $installDir = Join-Path $RunnerTemp 'KobeOS-Pilot'
 $exe = Join-Path $installDir 'KobeOS.exe'
 if (Test-Path -LiteralPath $installDir) { throw 'The pilot path is not empty.' }
@@ -34,6 +65,7 @@ if ($link.TargetPath -ine $exe) { throw 'The normal desktop shortcut does not po
 # Verify the actual installed media runtime in the same Electron Node mode
 # that KobeOS uses for the API. Do not fall back to the checkout's modules.
 $installedBundle = Join-Path $installDir 'resources/server-bundle'
+Assert-BundleCopy $installedBundle 'Installed'
 node ./scripts/verify-installed-sharp.cjs $exe $installedBundle
 if ($LASTEXITCODE -ne 0) { throw 'Installed Windows image conversion failed.' }
 

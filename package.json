@@ -172,7 +172,12 @@
     "extraResources": [
       {
         "from": "electron/server-bundle",
-        "to": "server-bundle"
+        "to": "server-bundle",
+        "filter": ["**/*", "!node_modules{,/**}"]
+      },
+      {
+        "from": "electron/server-bundle/node_modules",
+        "to": "server-bundle/node_modules"
       },
       {
         "from": "build/kobeos-release.pub",
