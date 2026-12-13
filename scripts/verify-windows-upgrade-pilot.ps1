@@ -38,9 +38,12 @@ function Install-Pilot([string]$Setup) {
 function Get-PgBin {
   $resources = Join-Path $directory 'resources'
   $cmd = Get-ChildItem -LiteralPath $resources -Filter pg_ctl.exe -File -Recurse |
-    Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'psql.exe') -PathType Leaf } |
-    Select-Object -First 1
-  if (!$cmd) { throw 'Installed application does not contain PostgreSQL test tools.' }
+    Where-Object {
+      (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'postgres.exe') -PathType Leaf) -and
+      (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'initdb.exe') -PathType Leaf)
+    } | Select-Object -First 1
+  if (!$cmd) { throw 'Installed application is missing its PostgreSQL server tools.' }
+  Write-Host 'Located installed PostgreSQL server tools.'
   return $cmd.DirectoryName
 }
 function Run-Tool([string]$Command, [string[]]$Arguments) {
@@ -56,8 +59,33 @@ function Stop-FixtureDb([string]$Bin) {
     Run-Tool (Join-Path $Bin 'pg_ctl.exe') @('-D', $pgdata, '-w', '-t', '25', '-m', 'fast', 'stop')
   }
 }
-function Read-Fixture([string]$Bin, [string]$Expected) {
-  $value = Run-Tool (Join-Path $Bin 'psql.exe') @('-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','5433','-U','kobeos','-d','kobeos','-Atc','SELECT value FROM public.mvp_upgrade_probe WHERE id = 1')
+# The distributed package only needs PostgreSQL server tools. Use a pinned,
+# separate SQL client to inspect the disposable loopback database.
+function Run-FixtureSql([string]$Database, [string]$Query) {
+  $modulePath = Join-Path $Work 'node_modules/pg'
+  $value = @'
+const { Client } = require(process.argv[2]);
+const client = new Client({ host: '127.0.0.1', port: 5433, user: 'kobeos',
+  database: process.argv[3], connectionTimeoutMillis: 5000, statement_timeout: 8000, ssl: false });
+(async () => {
+  await client.connect();
+  try {
+    const result = await client.query(process.argv[4]);
+    if (!Array.isArray(result) && result.rows.length === 1 && typeof result.rows[0].value === 'string') {
+      process.stdout.write(result.rows[0].value + '\n');
+    }
+  } finally { await client.end(); }
+})().catch(error => {
+  const code = String(error?.code ?? '');
+  console.error('Fixture SQL failed:', /^[A-Z0-9_]{1,30}$/.test(code) ? code : 'unknown');
+  process.exitCode = 1;
+});
+'@ | node --input-type=commonjs - $modulePath $Database $Query
+  if ($LASTEXITCODE -ne 0) { throw 'Synthetic database query failed.' }
+  return $value
+}
+function Read-Fixture([string]$Expected) {
+  $value = Run-FixtureSql 'kobeos' 'SELECT value FROM public.mvp_upgrade_probe WHERE id = 1'
   if ($value -cne $Expected) { throw 'The synthetic database record was not preserved as expected.' }
   if ((Get-Content -Raw -LiteralPath $marker).Trim() -cne $Expected) { throw 'The synthetic profile file did not survive.' }
 }
@@ -81,10 +109,9 @@ try {
 } finally { Remove-Item -LiteralPath $pw }
 Start-FixtureDb $oldBin
 try {
-  $common = @('-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','5433','-U','kobeos')
-  Run-Tool (Join-Path $oldBin 'psql.exe') ($common + @('-d','postgres','-c','CREATE DATABASE kobeos'))
-  Run-Tool (Join-Path $oldBin 'psql.exe') ($common + @('-d','kobeos','-c',"CREATE TABLE public.mvp_upgrade_probe (id integer PRIMARY KEY, value text NOT NULL); INSERT INTO public.mvp_upgrade_probe VALUES (1, '$fixture');"))
-  Read-Fixture $oldBin $fixture
+  Run-FixtureSql 'postgres' 'CREATE DATABASE kobeos'
+  Run-FixtureSql 'kobeos' "CREATE TABLE public.mvp_upgrade_probe (id integer PRIMARY KEY, value text NOT NULL); INSERT INTO public.mvp_upgrade_probe VALUES (1, '$fixture');"
+  Read-Fixture $fixture
 } finally { Stop-FixtureDb $oldBin }
 Copy-Tree $profileDir $profileBackup
 Copy-Tree $directory $directoryBackup
@@ -113,9 +140,9 @@ try {
     Start-Sleep -Seconds 2
   }
   if (!$healthy) { throw 'Candidate API did not become healthy on the seeded profile.' }
-  Read-Fixture $newBin $fixture
-  Run-Tool (Join-Path $newBin 'psql.exe') @('-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','5433','-U','kobeos','-d','kobeos','-c',"UPDATE public.mvp_upgrade_probe SET value = 'candidate-only' WHERE id = 1")
-  $changed = Run-Tool (Join-Path $newBin 'psql.exe') @('-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','5433','-U','kobeos','-d','kobeos','-Atc','SELECT value FROM public.mvp_upgrade_probe WHERE id = 1')
+  Read-Fixture $fixture
+  Run-FixtureSql 'kobeos' "UPDATE public.mvp_upgrade_probe SET value = 'candidate-only' WHERE id = 1"
+  $changed = Run-FixtureSql 'kobeos' 'SELECT value FROM public.mvp_upgrade_probe WHERE id = 1'
   if ($changed -cne 'candidate-only') { throw 'The rollback test did not change the candidate database.' }
   Write-Host 'Candidate started after in-place install and read the older seeded database and profile.'
 } finally {
@@ -140,5 +167,5 @@ if ((Get-FileHash -LiteralPath $exe).Hash -cne $oldExe -or
 }
 $oldBin = Get-PgBin
 Start-FixtureDb $oldBin
-try { Read-Fixture $oldBin $fixture } finally { Stop-FixtureDb $oldBin }
+try { Read-Fixture $fixture } finally { Stop-FixtureDb $oldBin }
 Write-Host 'Cold rollback restored baseline binaries, profile and readable original database. Candidate-only write was reversed.'
