@@ -351,6 +351,14 @@ jobs:
           Write-Host "Postgres smoke test passed"
         shell: pwsh
 
+      - name: Install and boot the Windows pilot on a clean runner
+        if: github.event_name == 'pull_request' && env.KOBE_BUILD_EDITION == 'standard'
+        shell: pwsh
+        run: |
+          $setups = @(Get-ChildItem -LiteralPath release -Filter 'KobeOS-Setup-*.exe')
+          if ($setups.Count -ne 1) { throw 'Expected exactly one standard KobeOS installer.' }
+          ./scripts/verify-pilot-windows.ps1 -Installer $setups[0].FullName -RunnerTemp $env:RUNNER_TEMP
+
       # ── Artifacts ───────────────────────────────────────────────────────────
       - name: List release artifacts
         run: |

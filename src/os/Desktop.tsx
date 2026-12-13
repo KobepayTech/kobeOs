@@ -1,6 +1,11 @@
+import { LanguageChoices } from '@/components/LanguageChoices';
+import { useKobeCopy, useKobeLanguage } from '@/lib/kobe-language';
+import OnboardingChecklist from '@/components/OnboardingChecklist';
+import { DesktopStarter } from '@/components/DesktopStarter';
+import { readDesktopTasks, saveDesktopTasks, type DesktopTask as Task } from '@/lib/desktop-tasks';
 import GuidedBusinessSetup from '@/components/GuidedBusinessSetup';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { appRegistry } from './registry';
+import { getInstalledAppRegistry } from './registry';
 import {
   Search,
   Mic,
@@ -10,28 +15,24 @@ import {
   Settings,
   Image,
   StickyNote,
-  Bell,
-  ShoppingCart,
   Store as StoreIcon,
-  Play,
+  CreditCard,
   Circle,
   CheckCircle2,
   Plus,
   Clock,
-  AlertCircle,
   BarChart3,
   Building2,
   Zap,
   Plane, Truck, Printer, Users, Wallet, Shield, Code2, Clapperboard, Sparkles,
-  Sun,
   StickyNote as NotepadIcon,
   MessageCircle,
   CheckSquare,
-  Wifi, Bluetooth, PlaneTakeoff, Moon, User as UserIcon, type LucideIcon,
+  Moon, User as UserIcon, type LucideIcon,
 } from 'lucide-react';
 import { useOSStore } from './store';
 import { API_BASE } from '@/lib/api';
-import { listAppEntitlements, CORE_APP_IDS } from '@/lib/appMarketplace';
+import { listAppEntitlements } from '@/lib/appMarketplace';
 import { ContextMenu } from './ContextMenu';
 import { WindowManager } from './WindowManager';
 import { Taskbar } from './Taskbar';
@@ -125,83 +126,58 @@ function LiveClock() {
 /* ------------------------------------------------------------------ */
 function LeftWidgetRail({ tasks }: { tasks: Task[] }) {
   const { launchApp } = useOSStore();
+  const t = useKobeCopy();
+  const language = useKobeLanguage();
   const now = new Date();
-  const dateNum = now.getDate();
-  const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-  const monthAbbr = months[now.getMonth()];
+  const locale = language === 'sw' ? 'sw-TZ' : 'en-TZ';
+  const fullDate = new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'long', day: 'numeric' }).format(now);
   const incompleteCount = tasks.filter((t) => !t.completed).length;
   const widgetCard =
     'glass rounded-2xl transition-all duration-200 hover:scale-[1.02] cursor-pointer overflow-hidden';
 
   return (
     <aside className="w-64 shrink-0 hidden lg:flex flex-col gap-3 pt-2">
-      {/* Weather card */}
-      <button
-        className={`${widgetCard} p-4 text-left`}
-        onClick={() => launchApp('settings')}
-      >
-        <div className="flex items-center justify-between">
-          <span
-            className="text-xs font-medium"
-            style={{ color: 'var(--os-text-secondary)' }}
-          >
-            Dar es Salaam
-          </span>
-          <Sun className="w-4 h-4" style={{ color: 'var(--os-warning)' }} />
-        </div>
-        <div
-          className="text-[28px] font-light tracking-tight mt-1"
-          style={{ color: 'var(--os-text-primary)' }}
-        >
-          28&deg;C
-        </div>
-        <span
-          className="text-[11px]"
-          style={{ color: 'var(--os-text-muted)' }}
-        >
-          Partly Cloudy
-        </span>
+      <button type="button" className={`${widgetCard} p-4 text-left`} onClick={() => launchApp('calendar')}>
+        <span className="block text-xs font-medium" style={{ color: 'var(--os-text-secondary)' }}>{t('Today', 'Leo')}</span>
+        <span className="block text-lg font-medium mt-1" style={{ color: 'var(--os-text-primary)' }}>{fullDate}</span>
       </button>
 
       {/* 2×2 app shortcut grid */}
       <div className="grid grid-cols-2 gap-3">
         <WidgetTile
           Icon={Clock}
-          label="Clock"
+          label={t("Clock", "Saa")}
           onClick={() => launchApp('clock')}
           accent="var(--os-accent)"
         />
         <WidgetTile
           Icon={Calendar}
-          label={`${monthAbbr} ${dateNum}`}
+          label={t("Calendar", "Kalenda")}
           onClick={() => launchApp('calendar')}
           accent="var(--os-accent)"
         />
         <WidgetTile
           Icon={NotepadIcon}
-          label="Notes"
+          label={t("Notes", "Maandishi")}
           onClick={() => launchApp('notepad')}
           accent="var(--os-accent)"
         />
         <WidgetTile
           Icon={MessageCircle}
-          label="Messages"
+          label={t("Messages", "Ujumbe")}
           onClick={() => launchApp('chat')}
           accent="var(--os-accent)"
         />
       </div>
 
       {/* Tasks card */}
-      <button
-        className={`${widgetCard} p-4 text-left`}
-        onClick={() => {/* no-op — tasks shown in main column */}}
-      >
+      <section className={`${widgetCard} p-4 text-left`}>
         <div className="flex items-center justify-between mb-1">
           <span
             className="text-xs font-semibold"
             style={{ color: 'var(--os-text-primary)' }}
           >
-            Tasks
+            {t('Tasks', 'Kazi')}
           </span>
           <CheckSquare className="w-4 h-4" style={{ color: 'var(--os-success)' }} />
         </div>
@@ -215,9 +191,9 @@ function LeftWidgetRail({ tasks }: { tasks: Task[] }) {
           className="text-[11px] font-medium"
           style={{ color: 'var(--os-text-secondary)' }}
         >
-          {incompleteCount === 1 ? 'task left' : 'tasks left'}
+          {t(incompleteCount === 1 ? 'task left' : 'tasks left', 'kazi zilizobaki')}
         </span>
-      </button>
+      </section>
     </aside>
   );
 }
@@ -246,114 +222,28 @@ function WidgetTile({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Right rail — Admin User card + Quick Settings (Wi-Fi, Bluetooth,  */
-/*  Airplane Mode, Dark Mode). Mirrors the Kimi mockup so neither     */
-/*  side feels empty.                                                  */
-/* ------------------------------------------------------------------ */
-function RightAdminPanel() {
-  const [wifi, setWifi]           = useState(true);
-  const [bluetooth, setBluetooth] = useState(false);
-  const [airplane, setAirplane]   = useState(false);
-  const [dark, setDark]           = useState(false);
-
+function RightAccountPanel({ displayName }: { displayName?: string }) {
+  const t = useKobeCopy();
+  const launchApp = useOSStore(state => state.launchApp);
+  const theme = useOSStore(state => state.settings.theme);
+  const toggleTheme = useOSStore(state => state.toggleTheme);
   return (
     <aside className="w-64 shrink-0 hidden lg:flex flex-col gap-3 pt-2">
-      {/* Admin User card */}
-      <div
-        className="glass rounded-2xl p-4 flex items-center gap-3"
-      >
-        <div
-          className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-          style={{
-            background: 'linear-gradient(135deg, var(--os-accent), #A78BFA)',
-            color: 'white',
-          }}
-        >
-          <UserIcon className="w-5 h-5" />
-        </div>
-        <div className="min-w-0">
-          <div
-            className="text-sm font-semibold truncate"
-            style={{ color: 'var(--os-text-primary)' }}
-          >
-            Admin User
-          </div>
-          <div
-            className="text-[11px]"
-            style={{ color: 'var(--os-text-secondary)' }}
-          >
-            Super Admin
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Settings card */}
-      <div className="glass rounded-2xl p-4">
-        <div
-          className="text-sm font-semibold mb-3"
-          style={{ color: 'var(--os-text-primary)' }}
-        >
-          Quick Settings
-        </div>
-        <QuickToggle Icon={Wifi}          label="Wi-Fi"         on={wifi}      onToggle={() => setWifi((v) => !v)} />
-        <QuickToggle Icon={Bluetooth}     label="Bluetooth"     on={bluetooth} onToggle={() => setBluetooth((v) => !v)} />
-        <QuickToggle Icon={PlaneTakeoff}  label="Airplane Mode" on={airplane}  onToggle={() => setAirplane((v) => !v)} />
-        <QuickToggle Icon={Moon}          label="Dark Mode"     on={dark}      onToggle={() => setDark((v) => !v)} />
-      </div>
+      <button type="button" onClick={() => launchApp('settings')} className="glass rounded-2xl p-4 flex items-center gap-3 text-left">
+        <UserIcon aria-hidden className="w-5 h-5 text-indigo-500 shrink-0" />
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold truncate" style={{ color: 'var(--os-text-primary)' }}>
+            {displayName?.trim() || t('KobeOS account', 'Akaunti ya KobeOS')}
+          </span>
+          <span className="block text-xs" style={{ color: 'var(--os-text-secondary)' }}>{t('Settings', 'Mipangilio')}</span>
+        </span>
+      </button>
+      <button type="button" aria-pressed={theme === 'dark'} onClick={toggleTheme}
+        className="glass rounded-2xl p-4 flex items-center gap-3 text-left text-sm font-semibold" style={{ color: 'var(--os-text-primary)' }}>
+        <Moon aria-hidden className="w-5 h-5 text-indigo-500" />{t('Dark appearance', 'Mwonekano mweusi')}
+      </button>
     </aside>
   );
-}
-
-function QuickToggle({
-  Icon, label, on, onToggle,
-}: {
-  Icon: LucideIcon;
-  label: string;
-  on: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      onClick={onToggle}
-      className="w-full flex items-center justify-between py-1.5 group"
-    >
-      <span className="flex items-center gap-2">
-        <Icon
-          className="w-4 h-4"
-          style={{ color: on ? 'var(--os-accent)' : 'var(--os-text-muted)' }}
-        />
-        <span
-          className="text-[13px] font-medium"
-          style={{ color: 'var(--os-text-primary)' }}
-        >
-          {label}
-        </span>
-      </span>
-      <span
-        className="relative w-9 h-5 rounded-full transition-colors duration-200"
-        style={{
-          background: on ? 'var(--os-accent)' : 'rgba(120,120,135,0.35)',
-        }}
-      >
-        <span
-          className="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all duration-200"
-          style={{ left: on ? '18px' : '2px' }}
-        />
-      </span>
-    </button>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Task type                                                          */
-/* ------------------------------------------------------------------ */
-interface Task {
-  id: string;
-  text: string;
-  completed: boolean;
-  dueDate: string;
-  dueLabel: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -361,6 +251,7 @@ interface Task {
 /* ------------------------------------------------------------------ */
 const appShortcuts = [
   { id: 'package-manager', label: 'App Store', icon: StoreIcon, appId: 'package-manager', iconBg: 'linear-gradient(135deg, rgba(255,118,22,0.28), rgba(251,146,60,0.18))' },
+  { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard, appId: 'subscriptions', iconBg: 'linear-gradient(135deg, rgba(59,130,246,0.30), rgba(45,212,191,0.22))' },
   { id: 'cargo-tz-ops', label: 'CargoTZ', icon: Truck, appId: 'cargo-tz-ops', iconBg: 'linear-gradient(135deg, rgba(16,185,129,0.36), rgba(5,150,105,0.22))' },
   { id: 'kobe-assistant', label: 'Ask Kobe', icon: Sparkles, appId: 'kobe-assistant', iconBg: 'linear-gradient(135deg, rgba(99,102,241,0.30), rgba(147,51,234,0.22))' },
   { id: 'chat', label: 'Messages', icon: MessageSquare, appId: 'chat', iconBg: 'linear-gradient(135deg, rgba(123,140,222,0.25), rgba(167,139,250,0.20))' },
@@ -384,7 +275,8 @@ const appShortcuts = [
 /* ------------------------------------------------------------------ */
 /*  Desktop component                                                  */
 /* ------------------------------------------------------------------ */
-export function Desktop() {
+export function Desktop({ ownerId, displayName, onSetupNavigate }: { ownerId?: string; displayName?: string; onSetupNavigate?: (href: string) => void } = {}) {
+  const t = useKobeCopy();
   const {
     launchApp,
     showContextMenu,
@@ -392,62 +284,27 @@ export function Desktop() {
     contextMenu,
     setApps,
     setAppEntitlements,
-    installedAppIds,
+    isAppInstalled,
   } = useOSStore();
 
   // Register the full catalogue, then restore only the apps this account has
   // installed. Trials and paid periods are authoritative on Kobe Cloud.
   useEffect(() => {
-    setApps(appRegistry);
-    listAppEntitlements()
-      .then(setAppEntitlements)
-      .catch(() => {
-        // The entitlement backend is unreachable (offline / self-hosted backend
-        // down). Don't strand the user with only the 3 core apps: if nothing
-        // beyond core is installed, make the whole catalogue usable locally.
-        // Real entitlements reconcile when the backend is reachable again.
-        const s = useOSStore.getState();
-        const hasRealApps = s.installedAppIds.some((id) => !CORE_APP_IDS.includes(id as typeof CORE_APP_IDS[number]));
-        if (!hasRealApps) s.enableOfflineAppFallback();
-      });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let active = true;
+    setApps(getInstalledAppRegistry());
+    void listAppEntitlements().then(records => {
+      if (active) setAppEntitlements(records);
+    });
+    return () => { active = false; };
+  }, [ownerId, setApps, setAppEntitlements]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   /* tasks */
-  const [tasks, setTasks] = useState<Task[]>([
-    {
-      id: '1',
-      text: 'Review Q2 financial reports',
-      completed: false,
-      dueDate: 'Today',
-      dueLabel: 'Today',
-    },
-    {
-      id: '2',
-      text: 'Finalize property lease agreement',
-      completed: true,
-      dueDate: 'Yesterday',
-      dueLabel: 'Yesterday',
-    },
-    {
-      id: '3',
-      text: 'Update inventory stock levels',
-      completed: false,
-      dueDate: 'Tomorrow',
-      dueLabel: 'Due Tomorrow',
-    },
-    {
-      id: '4',
-      text: 'Schedule maintenance for Unit 4B',
-      completed: false,
-      dueDate: 'Next',
-      dueLabel: 'May 12',
-    },
-  ]);
+  const [tasks, setTasks] = useState<Task[]>(() => readDesktopTasks(ownerId));
+  useEffect(() => { saveDesktopTasks(ownerId, tasks); }, [ownerId, tasks]);
   const [newTaskText, setNewTaskText] = useState('');
   const [showAddTask, setShowAddTask] = useState(false);
 
@@ -479,11 +336,9 @@ export function Desktop() {
   const addTask = useCallback(() => {
     if (!newTaskText.trim()) return;
     const newTask: Task = {
-      id: `task_${Date.now()}`,
+      id: globalThis.crypto?.randomUUID?.() ?? `task_${Date.now()}_${Math.random()}`,
       text: newTaskText.trim(),
       completed: false,
-      dueDate: 'Today',
-      dueLabel: 'Today',
     };
     setTasks((prev) => [...prev, newTask]);
     setNewTaskText('');
@@ -518,7 +373,7 @@ export function Desktop() {
   );
 
   const availableShortcuts = appShortcuts.filter((app) =>
-    installedAppIds.includes(app.appId)
+    isAppInstalled(app.appId)
   );
   const filteredApps = availableShortcuts.filter((a) =>
     a.label.toLowerCase().includes(searchQuery.toLowerCase())
@@ -564,39 +419,10 @@ export function Desktop() {
             </span>
           </div>
 
-          {/* Right status icons */}
-          <div className="flex items-center gap-1">
-            <button className="relative w-9 h-9 rounded-xl flex items-center justify-center transition-all hover:bg-black/[0.06] dark:hover:bg-white/[0.06] active:scale-95">
-              <Bell className="w-[18px] h-[18px]" style={{ color: 'var(--os-text-secondary)' }} />
-              <span
-                className="absolute top-1 right-1 w-2 h-2 rounded-full"
-                style={{ background: 'var(--os-danger)' }}
-              />
-            </button>
-            <button className="relative w-9 h-9 rounded-xl flex items-center justify-center transition-all hover:bg-black/[0.06] dark:hover:bg-white/[0.06] active:scale-95">
-              <ShoppingCart className="w-[18px] h-[18px]" style={{ color: 'var(--os-text-secondary)' }} />
-              <span
-                className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center text-white"
-                style={{ background: 'var(--os-accent)' }}
-              >
-                3
-              </span>
-            </button>
-            <button className="w-9 h-9 rounded-xl flex items-center justify-center transition-all hover:bg-black/[0.06] dark:hover:bg-white/[0.06] active:scale-95">
-              <Play className="w-[18px] h-[18px]" style={{ color: 'var(--os-text-secondary)' }} />
-            </button>
-            <button className="w-9 h-9 rounded-xl flex items-center justify-center transition-all hover:bg-black/[0.06] dark:hover:bg-white/[0.06] active:scale-95 ml-1">
-              <div
-                className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold"
-                style={{
-                  background: 'linear-gradient(135deg, var(--os-accent), #A78BFA)',
-                  color: 'white',
-                }}
-              >
-                K
-              </div>
-            </button>
-          </div>
+          <button type="button" aria-label={t('Settings', 'Mipangilio')} onClick={() => launchApp('settings')}
+            className="w-9 h-9 rounded-xl grid place-items-center hover:bg-black/5 dark:hover:bg-white/10">
+            <Settings aria-hidden size={18} style={{ color: 'var(--os-text-secondary)' }} />
+          </button>
         </div>
 
         {/* ── 3-column main layout: left widgets | center | right admin ── */}
@@ -650,7 +476,7 @@ export function Desktop() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setSearchFocused(false)}
-                placeholder="Search Apps"
+                placeholder={t("Search Apps", "Tafuta programu")}
                 className="w-full h-full bg-transparent pl-11 pr-4 text-sm outline-none"
                 style={{
                   color: 'var(--os-text-primary)',
@@ -659,10 +485,14 @@ export function Desktop() {
             </div>
           </div>
 
+          <div className="mb-2" style={{ color: 'var(--os-text-secondary)' }}>
+            <LanguageChoices compact />
+          </div>
+
           {/* Voice hint */}
           <div className="flex items-center gap-1.5 mb-6">
             <span className="text-[11px]" style={{ color: 'var(--os-text-muted)' }}>
-              Press and hold
+              {t('Press and hold', 'Bonyeza na ushikilie')}
             </span>
             <kbd
               className="inline-flex items-center justify-center px-1.5 h-4 rounded text-[10px] font-medium"
@@ -675,7 +505,7 @@ export function Desktop() {
               S
             </kbd>
             <span className="text-[11px]" style={{ color: 'var(--os-text-muted)' }}>
-              to speak
+              {t('to speak', 'ili kuzungumza')}
             </span>
             <Mic
               className="ml-0.5"
@@ -686,6 +516,12 @@ export function Desktop() {
               }}
             />
           </div>
+
+          {!searchQuery && <DesktopStarter onLaunch={(appId) => {
+            const store = useOSStore.getState();
+            if (!store.getApp(appId)) store.requestAppInstall(appId);
+            else store.launchApp(appId);
+          }} />}
 
           {/* App shortcuts grid (widget row is now in the left rail) */}
           <div className="w-full grid grid-cols-4 gap-3 mb-6 mt-4">
@@ -747,7 +583,7 @@ export function Desktop() {
                 className="text-sm font-semibold"
                 style={{ color: 'var(--os-text-primary)' }}
               >
-                My Tasks
+                {t('My Tasks', 'Kazi zangu')}
               </span>
               <button
                 onClick={() => setShowAddTask(!showAddTask)}
@@ -755,7 +591,7 @@ export function Desktop() {
                 style={{ color: 'var(--os-text-secondary)' }}
               >
                 <Plus style={{ width: 12, height: 12 }} />
-                Add Task
+                {t('Add Task', 'Ongeza kazi')}
               </button>
             </div>
 
@@ -774,7 +610,7 @@ export function Desktop() {
                         setNewTaskText('');
                       }
                     }}
-                    placeholder="Enter a new task..."
+                    placeholder={t("Enter a new task...", "Andika kazi mpya...")}
                     autoFocus
                     className="flex-1 h-9 px-3 rounded-xl text-sm outline-none placeholder:text-[var(--os-text-muted)]"
                     style={{
@@ -791,7 +627,7 @@ export function Desktop() {
                       color: 'white',
                     }}
                   >
-                    Add
+                    {t('Add', 'Ongeza')}
                   </button>
                 </div>
               </div>
@@ -837,36 +673,7 @@ export function Desktop() {
                     {task.text}
                   </span>
 
-                  <span
-                    className="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-md flex items-center gap-1"
-                    style={{
-                      color:
-                        task.dueDate === 'Today'
-                          ? 'var(--os-accent)'
-                          : task.dueDate === 'Yesterday'
-                            ? 'var(--os-text-muted)'
-                            : task.dueDate === 'Tomorrow'
-                              ? 'var(--os-warning)'
-                              : '#9B97B1',
-                      background:
-                        task.dueDate === 'Today'
-                          ? 'rgba(123,140,222,0.12)'
-                          : task.dueDate === 'Tomorrow'
-                            ? 'rgba(232,169,58,0.10)'
-                            : 'rgba(123,140,222,0.06)',
-                    }}
-                  >
-                    {task.dueDate === 'Today' && (
-                      <Clock style={{ width: 9, height: 9 }} />
-                    )}
-                    {task.dueDate === 'Tomorrow' && (
-                      <AlertCircle style={{ width: 9, height: 9 }} />
-                    )}
-                    {task.dueDate === 'Next' && (
-                      <Calendar style={{ width: 9, height: 9 }} />
-                    )}
-                    {task.dueLabel}
-                  </span>
+
                 </div>
               ))}
 
@@ -875,7 +682,7 @@ export function Desktop() {
                   className="text-center py-6 text-xs"
                   style={{ color: 'var(--os-text-muted)' }}
                 >
-                  No tasks yet. Click &quot;Add Task&quot; to create one.
+                  {t('No tasks yet. Add one to plan your work on this device.', 'Hakuna kazi bado. Ongeza kazi kupanga shughuli zako kwenye kifaa hiki.')}
                 </div>
               )}
             </div>
@@ -883,7 +690,10 @@ export function Desktop() {
           </div>{/* /center */}
 
           {/* RIGHT: admin user + quick settings */}
-          <RightAdminPanel />
+          <div className="flex flex-col gap-3">
+            <RightAccountPanel displayName={displayName} />
+            {ownerId && <OnboardingChecklist onNavigate={onSetupNavigate} />}
+          </div>
         </div>
       </div>
 

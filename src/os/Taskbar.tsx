@@ -1,3 +1,4 @@
+import { useKobeCopy } from '@/lib/kobe-language';
 import { useState, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as icons from 'lucide-react';
@@ -18,21 +19,22 @@ const CONN_META: Record<BackendStatus, { dot: string; label: string; detail: str
   online: {
     dot: '#10b981',
     label: 'Connected to KobeOS',
-    detail: 'Platform and database are online. Your data is syncing in real time.',
+    detail: 'The server and database are reachable. Check sync status below.',
   },
   degraded: {
     dot: '#f59e0b',
-    label: 'Database unavailable',
-    detail: 'The server is reachable but the database is down. Some data may not load.',
+    label: 'Server not ready',
+    detail: 'The server responded, but its data services are not ready. Some data may not load.',
   },
   offline: {
     dot: '#ef4444',
     label: 'Offline',
-    detail: 'Cannot reach KobeOS. Working offline — changes sync when the connection is back.',
+    detail: 'KobeOS cannot reach the server. Some actions are unavailable; check important records after reconnecting.',
   },
 };
 
 export function Taskbar() {
+  const t = useKobeCopy();
   const {
     windows,
     settings,
@@ -230,6 +232,8 @@ export function Taskbar() {
             <button
               className="w-9 h-9 flex items-center justify-center rounded-full transition-colors relative"
               title={CONN_META[backend.status].label}
+              aria-label={t('Connection and sync', 'Muunganisho na usawazishaji')}
+              aria-expanded={connOpen}
               onClick={() => {
                 setConnOpen((c) => !c);
                 setVolumeOpen(false);
@@ -283,9 +287,20 @@ export function Taskbar() {
                       {backend.dbConnected ? 'Connected' : '—'}
                     </span>
                   </div>
+                  <div className="mt-2 text-xs" style={{ color: 'var(--os-text-secondary)' }}>
+                    {backend.sync ? (
+                      <p>{backend.sync.pending === 0 && backend.sync.status === 'ok'
+                        ? t('No server sync backlog reported.', 'Hakuna kazi za seva zinazosubiri usawazishaji.')
+                        : t(`Server sync queue: ${backend.sync.pending} pending.`, `Foleni ya usawazishaji: ${backend.sync.pending} zinasubiri.`)}</p>
+                    ) : <p>{t('Server sync status not available.', 'Hali ya usawazishaji haipatikani.')}</p>}
+                  </div>
+                  <button type="button" className="mt-3 rounded-lg border px-2 py-1 text-xs font-medium disabled:opacity-50"
+                    onClick={backend.retry} disabled={backend.checking}>
+                    {backend.checking ? t('Checking…', 'Inakagua…') : t('Check again', 'Kagua tena')}
+                  </button>
                   {backend.lastChecked > 0 && (
                     <div className="mt-1 flex items-center justify-between text-[11px]">
-                      <span style={{ color: 'var(--os-text-muted)' }}>Last checked</span>
+                      <span style={{ color: 'var(--os-text-muted)' }}>{t('Last checked', 'Ilikaguliwa mwisho')}</span>
                       <span style={{ color: 'var(--os-text-secondary)' }}>
                         {new Date(backend.lastChecked).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
                       </span>

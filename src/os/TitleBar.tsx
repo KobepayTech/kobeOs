@@ -1,3 +1,4 @@
+import { entitlementIdForApp } from './store-modules';
 import { memo, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { Clock3, Minus, Maximize2, Minimize2, X, type LucideIcon } from 'lucide-react';
 import { useOSStore } from './store';
@@ -32,7 +33,7 @@ export const TitleBar = memo(function TitleBar({
   const minimizeWindow = useOSStore((s) => s.minimizeWindow);
   const maximizeWindow = useOSStore((s) => s.maximizeWindow);
   const closeWindow    = useOSStore((s) => s.closeWindow);
-  const entitlement = useOSStore((s) => s.appEntitlements[appId]);
+  const entitlement = useOSStore((s) => s.appEntitlements[entitlementIdForApp(appId)] ?? s.appEntitlements[appId]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {

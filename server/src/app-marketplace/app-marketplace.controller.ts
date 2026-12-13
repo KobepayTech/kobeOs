@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
 import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { AppMarketplaceService } from './app-marketplace.service';
@@ -34,6 +34,12 @@ export class AppMarketplaceController {
   @Post('bundles/install')
   installBundles(@CurrentUser('id') userId: string, @Body() dto: InstallBundlesDto) {
     return this.modules.installBundles(userId, dto.bundleIds);
+  }
+
+  @Get('billing')
+  @Header('Cache-Control', 'no-store')
+  billing() {
+    return this.service.billingDetails();
   }
 
   @Get('apps')

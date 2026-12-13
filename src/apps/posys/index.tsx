@@ -1,44 +1,34 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Building2, Hotel, LayoutGrid, Wallet, BookOpen, TrendingUp, Plus, Copy, Check, Search, ScanLine,
   CheckCircle2, XCircle, AlertTriangle, ArrowLeft, Clock, KeyRound, Share2, RefreshCw, ChevronRight,
   Bell, Pencil, LogIn, LogOut, BedDouble, Users, MessageCircle, Layers
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, getToken, getRefreshToken } from "@/lib/api";
 import { useOSStore } from "@/os/store";
 
-// Backend sync: the whole posys db is mirrored to /app-state/posys so it
-// survives cache clears and follows the owner across devices. localStorage
-// stays as the offline cache. Fire-and-forget so the UI never blocks; if the
-// user isn't signed in / is offline the call just fails and local persists.
-const syncUp = (next: unknown) => {
-  api("/app-state/posys", { method: "PUT", body: JSON.stringify({ value: next }) }).catch(() => {});
-};
-
-/* ================= Persistence =================
- * Swapped from the original window.storage shim to localStorage so the
- * KobeOS desktop persists state across reloads. Falls back to an
- * in-memory map when localStorage is disabled (private mode etc.).
- */
-const _mem: Record<string, string> = {};
-const store = {
-  async get(k: string) {
-    try {
-      const v = window.localStorage.getItem(k);
-      if (v !== null) return { key: k, value: v };
-    } catch { /* fall through */ }
-    if (k in _mem) return { key: k, value: _mem[k] };
-    throw new Error("nf");
-  },
-  async set(k: string, v: string) {
-    try { window.localStorage.setItem(k, v); }
-    catch { _mem[k] = v; }
-    return { key: k, value: v };
-  },
-};
-const DB_KEY = "posys:db:v3";
+// Never read or overwrite the legacy shared browser cache: it was not scoped
+// to an account and may belong to another owner. POSys edits start only from
+// the server's owner-verified revision, not from an offline snapshot.
+function isPosysState(data){
+  const row=x=>x&&typeof x==="object"&&!Array.isArray(x);
+  return row(data)&&data.seeded===true&&Array.isArray(data.properties)&&data.properties.every(p=>
+    row(p)&&typeof p.id==="string"&&typeof p.name==="string"&&Array.isArray(p.units)&&p.units.every(row)
+    &&(p.floors==null||(Array.isArray(p.floors)&&p.floors.every(row))))
+    &&row(data.tokens)&&Object.values(data.tokens).every(row)&&Array.isArray(data.payments)&&data.payments.every(row)
+    &&Array.isArray(data.reminders)&&data.reminders.every(row)&&row(data.hotel)
+    &&Array.isArray(data.hotel.rooms)&&data.hotel.rooms.every(row)&&Array.isArray(data.hotel.stays)&&data.hotel.stays.every(row);
+}
+function verifiedSnapshot(record, ownerId, allowUnset){
+  if(record?.key!=="posys"||record.ownerId!==ownerId)throw new Error("Owner snapshot not verified");
+  if(allowUnset&&record.value===null&&record.updatedAt===null) return {db:emptyDb(),updatedAt:null};
+  if(!isPosysState(record.value)||isLegacyFixtureDb(record.value)||typeof record.updatedAt!=="string"||
+    !Number.isFinite(Date.parse(record.updatedAt))||new Date(record.updatedAt).toISOString()!==record.updatedAt)
+    throw new Error("Invalid POSys snapshot");
+  return {db:normalizeDb(record.value),updatedAt:record.updatedAt};
+}
 
 /* ================= Helpers ================= */
 const fmtAmt=(n)=>new Intl.NumberFormat("en-US").format(Math.round(Number(n)||0));
@@ -383,21 +373,82 @@ export default function App(){
   const [pid,setPid]=useState(null);
   const t=(k)=>STR[lang][k];
 
-  useEffect(()=>{(async()=>{
-    let loaded=null;
-    // 1. Prefer the backend blob (cross-device, survives cache clear).
-    try{const r=await api("/app-state/posys");if(r&&r.value)loaded=r.value;}catch{/* not signed in / offline */}
-    // 2. Fall back to the localStorage cache.
-    if(!loaded){try{const r=await store.get(DB_KEY);if(r&&r.value)loaded=JSON.parse(r.value);}catch { /* local cache unavailable */ }}
-    if(!loaded||!loaded.seeded||isLegacyFixtureDb(loaded)){loaded=emptyDb();}
-    loaded=normalizeDb(loaded);
-    try{await store.set(DB_KEY,JSON.stringify(loaded));}catch { /* local cache unavailable */ }
-    syncUp(loaded);   // persist the real/empty normalized state
-    setDb(loaded); setPid(loaded.properties[0]?.id||null);
-  })();},[]);
-  const save=async(next)=>{setDb(next);try{await store.set(DB_KEY,JSON.stringify(next));}catch { /* local cache unavailable */ } syncUp(next);};
-
-  if(!db) return <div className="posys" data-surface="light"><style>{CSS}</style><div className="wrap"><div className="page"><div className="sub">.</div></div></div></div>;
+  const [phase,setPhase]=useState("loading");
+  const [notice,setNotice]=useState("");
+  const revision=useRef(null);
+  const inFlight=useRef(false);
+  const attempt=useRef(0);
+  const dataRef=useRef(null);
+  const activeIdentity=useRef(null);
+  const lock=useCallback((clear=true)=>{
+    revision.current=null;
+    if(clear){dataRef.current=null;setDb(null);setPid(null);}
+  },[]);
+  const load=useCallback(async()=>{
+    if(inFlight.current)return;
+    const current=++attempt.current;
+    lock();
+    setNotice("");
+    setPhase("loading");
+    if(!getToken()&&!getRefreshToken()){setPhase("signIn");return;}
+    try{
+      const user=await api("/users/me",{offlineFallback:false});
+      if(attempt.current!==current)return;
+      if(typeof user?.id!=="string"||!user.id)throw new Error("Session owner not verified");
+      const record=await api("/app-state/posys",{offlineFallback:false});
+      if(attempt.current!==current)return;
+      const info=verifiedSnapshot(record,user.id,true);
+      activeIdentity.current=getToken()||getRefreshToken();
+      revision.current={ownerId:user.id,updatedAt:info.updatedAt};
+      dataRef.current=info.db;setDb(info.db);setPid(info.db.properties[0]?.id||null);setPhase("ready");
+    }catch(error){
+      if(attempt.current!==current)return;
+      lock();
+      setPhase(error?.status===401||error?.status===403?"signIn":"unavailable");
+    }
+  },[lock]);
+  useEffect(()=>{
+    void load();
+    const sessionChanged=(event)=>{
+      const authStorageChanged=event?.type==="storage"&&
+        (event.key===null||["kobe_auth_token","kobe_refresh_token","kobeos_auth_user"].includes(event.key));
+      if(activeIdentity.current&&(authStorageChanged||(getToken()||getRefreshToken())!==activeIdentity.current)){
+        ++attempt.current;lock();setNotice("");setPhase("signIn");
+      }
+    };
+    window.addEventListener("storage",sessionChanged);
+    window.addEventListener("focus",sessionChanged);
+    return()=>{++attempt.current;window.removeEventListener("storage",sessionChanged);window.removeEventListener("focus",sessionChanged);};
+  },[load,lock]);
+  const save=async(next)=>{
+    if(inFlight.current||!revision.current||!isPosysState(next)||db!==dataRef.current)return false;
+    const current=attempt.current;
+    const known=revision.current;
+    if(!activeIdentity.current||(getToken()||getRefreshToken())!==activeIdentity.current){
+      lock();setPhase("signIn");return false;
+    }
+    inFlight.current=true;setPhase("saving");setNotice("");
+    try{
+      const record=await api("/app-state/posys",{method:"PUT",offlineFallback:false,
+        body:JSON.stringify({value:next,expectedOwnerId:known.ownerId,expectedUpdatedAt:known.updatedAt})});
+      if(attempt.current!==current)return false;
+      const info=verifiedSnapshot(record,known.ownerId,false);
+      if(info.updatedAt===known.updatedAt)throw new Error("Server did not acknowledge a new revision");
+      activeIdentity.current=getToken()||getRefreshToken();
+      revision.current={ownerId:known.ownerId,updatedAt:info.updatedAt};
+      dataRef.current=info.db;setDb(info.db);setPhase("ready");setNotice("saved");return true;
+    }catch(error){
+      if(attempt.current!==current)return false;
+      lock(error?.status===401||error?.status===403||(getToken()||getRefreshToken())!==activeIdentity.current);
+      setNotice(error?.status===409?"conflict":"unconfirmed");
+      setPhase(error?.status===401||error?.status===403?"signIn":"unavailable");return false;
+    }finally{inFlight.current=false;}
+  };
+  const copy={
+    en:{loading:"Loading the owner’s POSys records…",signIn:"Sign in to open your POSys records.",unavailable:"POSys records could not be verified. Reload before editing.",retry:"Reload POSys records",saving:"Saving with POSys…",saved:"Saved to your POSys account.",conflict:"Another device updated these records. Reload before entering your change again.",unconfirmed:"Save not confirmed. Reload and check your records before retrying."},
+    sw:{loading:"Inapakia rekodi za POSys…",signIn:"Ingia ili kufungua rekodi zako za POSys.",unavailable:"Rekodi za POSys hazijathibitishwa. Pakia tena kabla ya kuhariri.",retry:"Pakia rekodi za POSys tena",saving:"Inahifadhi rekodi…",saved:"Rekodi zimehifadhiwa kwenye akaunti yako ya POSys.",conflict:"Kifaa kingine kimesasisha rekodi hizi. Pakia tena kabla ya kuingiza mabadiliko.",unconfirmed:"Hifadhi haijathibitishwa. Pakia tena na uangalie rekodi kabla ya kujaribu."},
+  }[lang];
+  const locked=phase!=="ready";
 
   return(
     <div className="posys" data-surface="light">
@@ -408,6 +459,11 @@ export default function App(){
             <div><div className="brandname">{t("brand")}</div><div className="brandtag">{t("tagline")}</div></div></div>
           <div className="lang"><button className={lang==="sw"?"on":""} onClick={()=>setLang("sw")}>SW</button><button className={lang==="en"?"on":""} onClick={()=>setLang("en")}>EN</button></div>
         </div>
+        {notice&&<p role={notice==="saved"?"status":"alert"} className="sub">{copy[notice]}</p>}
+        {locked&&<div className="page"><p role="status" className="sub">{copy[phase]}</p>
+          {phase!=="loading"&&phase!=="saving"&&<button className="btn primary" onClick={()=>void load()}>{copy.retry}</button>}
+        </div>}
+        {db&&<fieldset disabled={locked} style={{minWidth:0,border:0,padding:0,margin:0}}>
         <div className="modebar">
           <div className="modeseg">
             <button className={mode==="rent"?"on":""} onClick={()=>setMode("rent")}><Building2 strokeWidth={2.2}/>{t("modeRent")}</button>
@@ -434,6 +490,7 @@ export default function App(){
         {mode==="rent"&&rtab==="book"&&<BookView db={db} lang={lang} t={t}/>}
         {mode==="hotel"&&htab==="overview"&&<HotelOverview db={db} lang={lang} t={t} save={save}/>}
         {mode==="hotel"&&htab==="guests"&&<HotelGuests db={db} lang={lang} t={t} save={save}/>}
+        </fieldset>}
       </div>
     </div>
   );
@@ -461,11 +518,11 @@ function UnitsView({db,lang,t,save,pid,setPid}){
   const unit=selId?prop?.units.find(u=>u.id===selId):null;
   const statusLabel=(s)=>({paid:t("paidShort"),due:t("dueShort"),overdue:t("overdueShort"),vacant:t("vacant")}[s]);
 
-  if(view==="newprop") return <NewProperty t={t} onBack={()=>setView("board")} onCreate={async(name,loc)=>{const next=addProperty(db,name,loc);await save(next);setPid(next.properties[next.properties.length-1].id);setView("board");}}/>;
+  if(view==="newprop") return <NewProperty t={t} onBack={()=>setView("board")} onCreate={async(name,loc)=>{const next=addProperty(db,name,loc);if(!await save(next))return;setPid(next.properties[next.properties.length-1].id);setView("board");}}/>;
 
   if(!prop) return (<div className="page"><div className="empty">{t("noProps")}</div><button className="btn primary" onClick={()=>setView("newprop")}><Plus strokeWidth={2.3}/>{t("createFirst")}</button></div>);
 
-  if(view==="addroom") return <AddRoom t={t} lang={lang} floors={prop.floors||[]} currentFloorId={floorId} preset={addPreset} onBack={()=>setView("board")} onSingle={async(u)=>{await save(addUnit(db,prop.id,u));setView("board");}} onBulk={async(params)=>{await save(addUnitsBulk(db,prop.id,params));setView("board");}}/>;
+  if(view==="addroom") return <AddRoom t={t} lang={lang} floors={prop.floors||[]} currentFloorId={floorId} preset={addPreset} onBack={()=>setView("board")} onSingle={async(u)=>{if(!await save(addUnit(db,prop.id,u)))return;setView("board");}} onBulk={async(params)=>{if(!await save(addUnitsBulk(db,prop.id,params)))return;setView("board");}}/>;
   if(view==="remindall") return <RemindAll prop={prop} db={db} lang={lang} t={t} save={save} onBack={()=>setView("board")}/>;
   if(unit&&view==="pay") return <PayForm unit={unit} lang={lang} t={t} db={db} save={save} onDone={()=>setView("detail")}/>;
   if(unit&&view==="rent") return <EditRent unit={unit} t={t} db={db} save={save} onBack={()=>setView("detail")}/>;
@@ -520,7 +577,7 @@ function UnitsView({db,lang,t,save,pid,setPid}){
   const paidCount=occ.filter(u=>u.paid[curMonth()]).length;
   const rate=expected?Math.round((collected/expected)*100):0;
   const unpaidCount=occ.length-paidCount;
-  const addFloorNext=async()=>{const names=floors.map(x=>x.name);let nm="G";if(names.includes("G")){let i=1;while(names.includes(String(i)))i++;nm=String(i);}const next=addFloor(db,prop.id,nm);await save(next);const nf=next.properties.find(p=>p.id===prop.id).floors;setFloorId(nf[nf.length-1].id);};
+  const addFloorNext=async()=>{const names=floors.map(x=>x.name);let nm="G";if(names.includes("G")){let i=1;while(names.includes(String(i)))i++;nm=String(i);}const next=addFloor(db,prop.id,nm);if(!await save(next))return;const nf=next.properties.find(p=>p.id===prop.id).floors;setFloorId(nf[nf.length-1].id);};
   return(
     <div className="page">
       <PropertyChips db={db} pid={prop.id} setPid={setPid} t={t} onNew={()=>setView("newprop")}/>
@@ -648,7 +705,7 @@ function BlueprintFloor({floor,units,lang,t,statusLabel,onTapRoom,onAddAt,onSetC
 
 function PayForm({unit,lang,t,db,save,onDone}){
   const [amount,setAmount]=useState(String(unit.monthlyRent));
-  const submit=async()=>{const a=Number(String(amount).replace(/[^\d.]/g,""));if(!(a>0))return;await save(applyPayment(db,unit.id,a,"cash",null));onDone();};
+  const submit=async()=>{const a=Number(String(amount).replace(/[^\d.]/g,""));if(!(a>0))return;if(await save(applyPayment(db,unit.id,a,"cash",null)))onDone();};
   return(<div className="page"><button className="backbtn" onClick={onDone}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
     <div className="eyebrow">{t("recordPay")}</div><div className="h1">{unit.label} � {unit.tenantName}</div><div className="sub">{monthName(curMonth(),lang)}</div>
     <div className="field amt"><label>{t("amount")}</label><input value={amount} onChange={e=>setAmount(e.target.value)} inputMode="numeric"/></div>
@@ -658,7 +715,7 @@ function PayForm({unit,lang,t,db,save,onDone}){
 
 function EditRent({unit,t,db,save,onBack}){
   const [rent,setRent]=useState(String(unit.monthlyRent));
-  const submit=async()=>{const r=Number(String(rent).replace(/[^\d.]/g,""));if(!(r>0))return;await save(setUnitRent(db,unit.id,r));onBack();};
+  const submit=async()=>{const r=Number(String(rent).replace(/[^\d.]/g,""));if(!(r>0))return;if(await save(setUnitRent(db,unit.id,r)))onBack();};
   return(<div className="page"><button className="backbtn" onClick={onBack}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
     <div className="eyebrow">{t("editRent")}</div><div className="h1">{unit.label}</div><div className="sub">&nbsp;</div>
     <div className="field amt"><label>{t("newRent")}</label><input value={rent} onChange={e=>setRent(e.target.value)} inputMode="numeric"/></div>
@@ -674,7 +731,7 @@ function reminderMsg(unit,prop,lang){
 function RemindOne({unit,prop,db,lang,t,save,onBack}){
   const [copied,setCopied]=useState(false); const [logged,setLogged]=useState(remindedThisMonth(db,unit.id));
   const msg=reminderMsg(unit,prop,lang);
-  const mark=async()=>{if(!logged){await save(logReminder(db,unit.id));setLogged(true);}};
+  const mark=async()=>{if(!logged){if(await save(logReminder(db,unit.id)))setLogged(true);}};
   const copy=async()=>{try{await navigator.clipboard.writeText(msg);}catch { /* clipboard unavailable */ }setCopied(true);setTimeout(()=>setCopied(false),1500);mark();};
   const wa=()=>{window.open(`https://wa.me/${waNum(unit.tenantPhone)}?text=${encodeURIComponent(msg)}`,"_blank");mark();};
   const share=async()=>{try{if(navigator.share)await navigator.share({text:msg});else copy();}catch { /* share cancelled */ }mark();};
@@ -690,7 +747,7 @@ function RemindOne({unit,prop,db,lang,t,save,onBack}){
 function RemindAll({prop,db,lang,t,save,onBack}){
   const unpaid=prop.units.filter(u=>!u.vacant&&u.tenantName&&unitStatus(u,curMonth())!=="paid");
   const [doneCount,setDoneCount]=useState(0);
-  const markAll=async()=>{let next=db;for(const u of unpaid)next=logReminder(next,u.id);await save(next);setDoneCount(unpaid.length);};
+  const markAll=async()=>{let next=db;for(const u of unpaid)next=logReminder(next,u.id);if(await save(next))setDoneCount(unpaid.length);};
   const wa=async(u)=>{window.open(`https://wa.me/${waNum(u.tenantPhone)}?text=${encodeURIComponent(reminderMsg(u,prop,lang))}`,"_blank");await save(logReminder(db,u.id));};
   return(<div className="page"><button className="backbtn" onClick={onBack}><ArrowLeft strokeWidth={2.2}/>{t("back")}</button>
     <div className="eyebrow">{t("remindAll")}</div><div className="h1">{prop.name}</div><div className="sub">{unpaid.length} {t("pendingUnits")} � {monthName(curMonth(),lang)}</div>
@@ -711,7 +768,7 @@ function CollectView({db,lang,t,save}){
   const reset=()=>{setCode("");setPhase("idle");setTk(null);setAmount("");setScanErr("");};
   const parse=(raw)=>{const s=String(raw||"").trim();if(s.includes("|")){const parts=s.split("|");if((parts[0]||"").toUpperCase()==="POSYS"&&parts[1])return parts[1].replace(/\D/g,"").slice(0,6);}const m=s.match(/\d{6}/);return m?m[0]:s.replace(/\D/g,"").slice(0,6);};
   const find=(raw)=>{const c=parse(raw!=null?raw:code);if(c.length<6)return;const token=db.tokens[c];if(!token){setCode(c);setPhase("notfound");return;}setCode(c);setTk(token);if(token.status==="used"||token.status==="cancelled"){setPhase("used");return;}if(new Date(token.expiresAt).getTime()<=Date.now()){setPhase("expired");return;}setAmount(String(token.amount));setPhase("confirm");};
-  const confirm=async()=>{const a=Number(String(amount).replace(/[^\d.]/g,""));if(!(a>0))return;let next=applyPayment(db,tk.unitId,a,"token",tk.code);next={...next,tokens:{...next.tokens,[tk.code]:{...next.tokens[tk.code],status:"used",usedAt:new Date().toISOString(),paidAmount:a}}};await save(next);setPhase("recorded");};
+  const confirm=async()=>{const a=Number(String(amount).replace(/[^\d.]/g,""));if(!(a>0))return;let next=applyPayment(db,tk.unitId,a,"token",tk.code);next={...next,tokens:{...next.tokens,[tk.code]:{...next.tokens[tk.code],status:"used",usedAt:new Date().toISOString(),paidAmount:a}}};if(await save(next))setPhase("recorded");};
   const stopScan=()=>{if(rafRef.current){cancelAnimationFrame(rafRef.current);rafRef.current=null;}if(streamRef.current){streamRef.current.getTracks().forEach(tr=>tr.stop());streamRef.current=null;}setScanning(false);};
   const startScan=async()=>{setScanErr("");setScanning(true);try{const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});streamRef.current=stream;if(videoRef.current){videoRef.current.srcObject=stream;await videoRef.current.play();}const detector=new window.BarcodeDetector({formats:["qr_code"]});const tick=async()=>{if(!streamRef.current||!videoRef.current)return;try{const found=await detector.detect(videoRef.current);if(found&&found.length){const raw=found[0].rawValue||"";stopScan();find(raw);return;}}catch { /* scanner retry */ }rafRef.current=requestAnimationFrame(tick);};rafRef.current=requestAnimationFrame(tick);}catch{stopScan();setScanErr(lang==="sw"?"Kamera haipatikani. Andika namba.":"Camera unavailable. Type the code.");}};
   useEffect(()=>()=>stopScan(),[]);
@@ -754,7 +811,7 @@ function SimView({db,lang,t,save,pid,setPid}){
   const projTot=occ.reduce((s,u)=>s+Math.round(u.monthlyRent*(1+pct/100)),0);
   const risk=pct<=10?"low":pct<=20?"moderate":"high";
   const retention=Math.max(0,Math.round(occ.length*(1-(pct/100)*0.4)*10)/10);
-  const apply=async()=>{await save(applyRentIncrease(db,prop.id,pct));setApplied(true);setTimeout(()=>setApplied(false),3000);};
+  const apply=async()=>{if(!await save(applyRentIncrease(db,prop.id,pct)))return;setApplied(true);setTimeout(()=>setApplied(false),3000);};
   return(<div className="page"><div className="eyebrow">{t("tSim")}</div><div className="h1">{t("simTitle")}</div><div className="sub">{t("simSub")}</div>
     <PropertyChips db={db} pid={prop.id} setPid={setPid} t={t} onNew={()=>{}}/>
     {occ.length===0?(<div className="empty">{t("noOccupied")}</div>):(<>
@@ -805,8 +862,8 @@ function HotelOverview({db,lang,t,save}){
   const occRate=rooms.length?Math.round((occupiedCount/rooms.length)*100):0;
   const revenueIn=stays.filter(s=>s.status==="in").reduce((s,x)=>s+x.nights*x.ratePerNight,0);
 
-  if(view==="addroom")return <AddHotelRoom t={t} lang={lang} onBack={()=>setView("board")} onAdd={async(r)=>{await save(hotelAddRoom(db,r));setView("board");}}/>;
-  if(view==="checkin")return <CheckInForm db={db} t={t} lang={lang} onBack={()=>setView("board")} onDone={async(data)=>{await save(hotelCheckIn(db,data));setView("board");}}/>;
+  if(view==="addroom")return <AddHotelRoom t={t} lang={lang} onBack={()=>setView("board")} onAdd={async(r)=>{if(!await save(hotelAddRoom(db,r)))return;setView("board");}}/>;
+  if(view==="checkin")return <CheckInForm db={db} t={t} lang={lang} onBack={()=>setView("board")} onDone={async(data)=>{if(!await save(hotelCheckIn(db,data)))return;setView("board");}}/>;
 
   return(<div className="page">
     <div className="sumcard"><div className="sumtop"><span className="lab">{t("occupancy")}</span><span className="mo">{t("occToday")}</span></div>

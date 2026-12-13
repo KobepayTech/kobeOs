@@ -4,7 +4,7 @@ import type { AppManifest } from '@/os/types';
 export const manifest: AppManifest = {
   id: 'task-manager',
   name: 'Task Manager',
-  description: 'System processes and resources',
+  description: 'Open KobeOS windows',
   icon: 'Activity',
   category: 'system',
   version: '1.0.0',

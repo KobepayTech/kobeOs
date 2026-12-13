@@ -1,14 +1,14 @@
 import { socialPaymentMessage, type SocialCheckoutPayment } from '../../public/social-checkout-payment';
 import { assetUrl } from '@/lib/api';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ShoppingBag, Search, Plus, Minus, Trash2, Package,
   ShoppingCart, CreditCard, CheckCircle2,
-  Smartphone, Building2, Banknote, Loader2, AlertCircle, Pencil,
+  Smartphone, Banknote, Loader2, AlertCircle, Pencil,
   Gift,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import HandwrittenQuantityOverlay from '@/components/handwriting/HandwrittenQuantityOverlay';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -104,7 +104,7 @@ interface CheckoutForm {
   name: string;
   phone: string;
   address: string;
-  paymentMethod: 'cod' | 'mobile' | 'bank' | 'bnpl';
+  paymentMethod: 'cod' | 'mobile' | 'bnpl';
 }
 
 interface BnplEligibility {
@@ -190,10 +190,6 @@ function getStockLabel(stock: number): string {
   if (stock <= 3) return 'Low Stock';
   if (stock <= 10) return 'Limited';
   return 'In Stock';
-}
-
-function generateOrderNumber(): string {
-  return 'KOBE-' + Math.random().toString(36).substring(2, 8).toUpperCase();
 }
 
 const CATEGORY_GRADIENTS: Record<string, string> = {
@@ -390,6 +386,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
 
   const [slug, setSlug] = useState(initialSlug);
   const [settings, setSettings] = useState<StoreSettings | null>(null);
+  const [mobileMoneyAvailable, setMobileMoneyAvailable] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -409,6 +406,10 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   const [redeemFreeJerseyProductId, setRedeemFreeJerseyProductId] = useState('');
   const [loyaltyMessage, setLoyaltyMessage] = useState<string | null>(null);
   const [checkoutPayment, setCheckoutPayment] = useState<SocialCheckoutPayment | null>(null);
+  const [checkoutPaymentPhone, setCheckoutPaymentPhone] = useState('');
+  const mobileAttempt = useRef<{ slug: string; reference: string; payload: Record<string, unknown> } | null>(null);
+  const [retryOrder, setRetryOrder] = useState('');
+  const submittingOrder = useRef(false);
   const [orderConfirmed, setOrderConfirmed] = useState(false);
   const [orderNumber, setOrderNumber] = useState('');
   const [orderReceipt, setOrderReceipt] = useState<string | null>(null);
@@ -568,18 +569,37 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     return () => { cancelled = true; };
   }, [slug, products, liveCheckoutToken, liveReservationApplied, loading]);
 
+  const paymentReference = checkoutPayment?.orderNumber;
+  const paymentState = checkoutPayment?.paymentState;
   useEffect(() => {
-    if (!liveCheckoutToken || (checkoutPayment?.paymentState !== 'PENDING' && checkoutPayment?.paymentState !== 'EXPIRED')) return;
+    if (!paymentReference || (paymentState !== 'PENDING' && paymentState !== 'EXPIRED')) return;
+    if (!liveCheckoutToken && (!slug || !checkoutPaymentPhone)) return;
     let active = true;
+    let inFlight = false;
     const refresh = async () => {
-      const reservation = await api<LiveReservationCheckout>(
-        `/live-sales/public/checkout/${encodeURIComponent(liveCheckoutToken)}`, { auth: false },
-      ).catch(() => null);
-      if (active && reservation?.payment) setCheckoutPayment(reservation.payment);
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const readOptions = { auth: false, cache: 'no-store', offlineFallback: false } as const;
+        const payment = liveCheckoutToken
+          ? (await api<LiveReservationCheckout>(
+            `/live-sales/public/checkout/${encodeURIComponent(liveCheckoutToken)}`, readOptions,
+          ))?.payment
+          : await api<TrackedOrder>(
+            `/store/${encodeURIComponent(slug)}/orders/${encodeURIComponent(paymentReference)}?phone=${encodeURIComponent(checkoutPaymentPhone)}`, readOptions,
+          );
+        if (active && payment?.paymentState && payment.orderNumber === paymentReference) {
+          setCheckoutPayment({
+            orderNumber: payment.orderNumber, paymentState: payment.paymentState,
+            amount: Number('amount' in payment ? payment.amount : payment.total), currency: payment.currency,
+          });
+        }
+      } catch { /* Keep the last verified state while offline; polling resumes on reconnect. */ }
+      finally { inFlight = false; }
     };
     const timer = setInterval(() => void refresh(), 7000);
     return () => { active = false; clearInterval(timer); };
-  }, [liveCheckoutToken, checkoutPayment?.paymentState]);
+  }, [slug, checkoutPaymentPhone, liveCheckoutToken, paymentReference, paymentState]);
 
   // If a returning buyer types their registered phone during checkout, fill
   // their name and coupon automatically after a short debounce.
@@ -604,29 +624,28 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   const [bnplEligibility, setBnplEligibility] = useState<BnplEligibility | null>(null);
   const [bnplLoading, setBnplLoading] = useState(false);
   const [installmentMonths, setInstallmentMonths] = useState<number>(3);
-  // Track-order dialog
-  const [trackOpen, setTrackOpen] = useState(false);
-  const [trackOrderNumber, setTrackOrderNumber] = useState('');
-  const [trackPhone, setTrackPhone] = useState('');
-  const [trackResult, setTrackResult] = useState<TrackedOrder | null>(null);
-  const [trackError, setTrackError] = useState<string | null>(null);
-  const [tracking, setTracking] = useState(false);
-
   useEffect(() => {
     if (!slug) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
     setSettings(null);
+    setMobileMoneyAvailable(false);
+    if (mobileAttempt.current && mobileAttempt.current.slug !== slug) {
+      mobileAttempt.current = null;
+      setRetryOrder('');
+      setOrderError(null);
+    }
     setProducts([]);
     fetch(`${API}/store/${encodeURIComponent(slug)}?limit=100`)
       .then((r) => {
         if (!r.ok) throw new Error(r.status === 404 ? 'Store not found' : 'Failed to load store');
         return r.json();
       })
-      .then((body: { settings: StoreSettings; products: Product[] }) => {
+      .then((body: { settings: StoreSettings; products: Product[]; checkout?: { mobileMoney?: boolean } }) => {
         if (cancelled) return;
         setSettings(body.settings);
+        setMobileMoneyAvailable(body.checkout?.mobileMoney === true);
         setProducts(body.products);
       })
       .catch((e: Error) => { if (!cancelled) setError(e.message); })
@@ -781,48 +800,30 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [slug, checkoutForm.paymentMethod, checkoutForm.phone]);
 
-  const handleTrackOrder = async () => {
-    if (!slug || !trackOrderNumber.trim() || !trackPhone.trim()) return;
-    setTrackError(null);
-    setTrackResult(null);
-    setTracking(true);
-    try {
-      const r = await api<TrackedOrder>(
-        `/store/${encodeURIComponent(slug)}/orders/${encodeURIComponent(trackOrderNumber.trim())}?phone=${encodeURIComponent(trackPhone.trim())}`,
-        { auth: false },
-      );
-      setTrackResult(r);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setTrackError(msg.includes('404') || /not found/i.test(msg)
-        ? 'Order not found. Check the order number and phone you used at checkout.'
-        : msg);
-    } finally {
-      setTracking(false);
-    }
-  };
-
   const fulfillmentLocation = (fulfillmentMethod === 'PICKUP' ? pickupLocation : checkoutForm.address).trim();
   const handlePlaceOrder = async () => {
-    if (!checkoutForm.name || !checkoutForm.phone || !fulfillmentLocation) return;
-    if (!slug || cart.length === 0) return;
+    if (!slug || submittingOrder.current) return;
+    const previous = mobileAttempt.current?.slug === slug ? mobileAttempt.current : null;
+    if (!previous && (!checkoutForm.name.trim() || !checkoutForm.phone.trim() || !fulfillmentLocation || cart.length === 0)) return;
     setOrderError(null);
+    const paymentMethod = previous || checkoutForm.paymentMethod === 'mobile' ? 'MOBILE'
+      : checkoutForm.paymentMethod === 'bnpl' ? 'BNPL' : 'CASH';
+    if (paymentMethod === 'MOBILE' && !previous && !mobileMoneyAvailable) {
+      setOrderError('Mobile money is currently unavailable. Choose another payment method.');
+      return;
+    }
+    submittingOrder.current = true;
     setLoyaltyMessage(null);
+    setOrderReceipt(null);
+    setOrderDiscount(null);
     setPlacingOrder(true);
-    // Map UI payment method codes to POS service's vocabulary.
-    const paymentMethod =
-      checkoutForm.paymentMethod === 'cod' ? 'CASH'
-      : checkoutForm.paymentMethod === 'mobile' ? 'MOBILE'
-      : checkoutForm.paymentMethod === 'bnpl' ? 'BNPL'
-      : 'BANK';
     const isBnpl = paymentMethod === 'BNPL';
-    const orderDto: Record<string, unknown> = {
-      orderNumber: `SHOP-${Date.now().toString(36).toUpperCase()}`,
+    let orderDto: Record<string, unknown> = {
       lines: cart.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
       paymentMethod,
       couponCode: couponCode.trim() || undefined,
-      customerName: checkoutForm.name,
-      customerPhone: checkoutForm.phone,
+      customerName: checkoutForm.name.trim(),
+      customerPhone: checkoutForm.phone.trim(),
       customerAddress: fulfillmentMethod === 'DELIVERY' ? fulfillmentLocation : undefined,
       fulfillmentMethod,
       fulfillmentLocation,
@@ -832,6 +833,23 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     };
     if (isBnpl) orderDto.installmentMonths = installmentMonths;
     try {
+      const mobile = paymentMethod === 'MOBILE';
+      let reference: string;
+      if (previous) {
+        // Asynchronous loyalty lookup can change the checkout form after the
+        // server has accepted it. Retry the exact first payload, not new form
+        // state under a different reference.
+        reference = previous.reference;
+        orderDto = previous.payload;
+      } else if (mobile && !liveCheckoutToken) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        reference = 'SHOP-' + Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+        orderDto.orderNumber = reference;
+        mobileAttempt.current = { slug, reference, payload: orderDto };
+      } else {
+        reference = `SHOP-${Date.now().toString(36).toUpperCase()}`;
+        orderDto.orderNumber = reference;
+      }
       const sale = await api<{
         orderNumber: string;
         paymentState?: SocialCheckoutPayment['paymentState'];
@@ -842,14 +860,22 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         discount?: { discountAmount: number; breakdown: Array<{ source: string; label: string; amount: number }> };
         loyalty?: StoreCustomerProfile | null;
         rewardRedeemed?: boolean;
-      }>(`/store/${slug}/orders`, {
+      }>(`/store/${encodeURIComponent(slug)}/orders`, {
         method: 'POST',
         auth: false,
+        offlineFallback: false,
         body: JSON.stringify(orderDto),
       });
-      setOrderNumber(sale.orderNumber ?? orderDto.orderNumber);
+      if (!sale?.orderNumber) throw new Error('The store did not return an order reference.');
+      if (mobile && (!sale.paymentState || !Object.hasOwn(socialPaymentMessage, sale.paymentState))) {
+        throw new Error('The store did not return a verified payment status.');
+      }
+      setOrderNumber(sale.orderNumber);
       setOrderReceipt(sale.receipt?.text ?? null);
+      mobileAttempt.current = null;
+      setRetryOrder('');
       if (sale.paymentState) {
+        setCheckoutPaymentPhone(String(orderDto.customerPhone ?? '').trim());
         setCheckoutPayment({ orderNumber: sale.orderNumber, paymentState: sale.paymentState, amount: sale.amount ?? cartTotal, currency: sale.currency ?? 'TZS' });
         setIsCheckout(false);
         setOrderConfirmed(true);
@@ -888,8 +914,21 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         } catch { /* embedded webview may reject history updates */ }
       }
     } catch (err) {
-      setOrderError(err instanceof Error ? err.message : 'Order could not be placed. Try again.');
+      const message = err instanceof Error ? err.message : 'Order could not be placed. Try again.';
+      if (err instanceof ApiError && err.status === 400) {
+        // Validation rejected this checkout before creating an order.
+        mobileAttempt.current = null;
+        setRetryOrder('');
+      }
+      const attempt = mobileAttempt.current?.slug === slug ? mobileAttempt.current : null;
+      if (paymentMethod === 'MOBILE' && attempt) {
+        setRetryOrder(attempt.reference);
+        setOrderError(`${message} Use Retry order to check the original checkout (${attempt.reference}), or look it up under Track Order.`);
+      } else {
+        setOrderError(message);
+      }
     } finally {
+      submittingOrder.current = false;
       setPlacingOrder(false);
     }
   };
@@ -1004,7 +1043,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
           )}
           <Button
             variant="ghost" size="sm"
-            onClick={() => { setTrackOpen(true); setTrackError(null); setTrackResult(null); }}
+            onClick={() => setView('track-order')}
             className="h-8 px-2 text-xs hover:bg-white/10"
             title="Track an order"
           >
@@ -1307,13 +1346,13 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                 {[
                   { id: 'cod', label: fulfillmentMethod === 'PICKUP' ? 'Cash at Pickup' : 'Cash on Delivery', icon: Banknote },
                   { id: 'mobile', label: 'Mobile Money', icon: Smartphone },
-                  { id: 'bank', label: 'Bank Transfer', icon: Building2 },
                   { id: 'bnpl', label: 'Buy Now Pay Later', icon: CreditCard },
-                ].filter((m) => !liveCheckoutToken || m.id !== 'bank').map((m) => (
+                ].map((m) => (
                   <Button
                     key={m.id}
                     variant={checkoutForm.paymentMethod === m.id ? 'default' : 'outline'}
                     onClick={() => setCheckoutForm({ ...checkoutForm, paymentMethod: m.id as CheckoutForm['paymentMethod'] })}
+                    disabled={m.id === 'mobile' && !mobileMoneyAvailable}
                     className={checkoutForm.paymentMethod === m.id ? 'bg-blue-600' : 'border-white/20 text-white'}
                   >
                     <m.icon className="w-4 h-4 mr-1" />
@@ -1321,6 +1360,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                   </Button>
                 ))}
               </div>
+              {!mobileMoneyAvailable && <p className="mt-2 text-xs text-slate-400">Mobile money is not available from this store right now.</p>}
             </div>
 
             {checkoutForm.paymentMethod === 'bnpl' && (
@@ -1361,15 +1401,15 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
               {orderDiscount && orderDiscount.discountAmount > 0 && (
                 <div className="text-xs text-emerald-300 mt-1">Discount applied: {formatPrice(orderDiscount.discountAmount, products[0]?.currency ?? 'TZS')}</div>
               )}
-              {orderError && <div className="text-xs text-red-300 mt-2">{orderError}</div>}
+              {orderError && <div role="alert" className="text-xs text-red-300 mt-2">{orderError}</div>}
             </div>
             <Button
               onClick={handlePlaceOrder}
-              disabled={!checkoutForm.name || !checkoutForm.phone || !fulfillmentLocation || placingOrder || (checkoutForm.paymentMethod === 'bnpl' && bnplEligibility?.eligible === false)}
+              disabled={placingOrder || (!retryOrder && (!checkoutForm.name || !checkoutForm.phone || !fulfillmentLocation || (checkoutForm.paymentMethod === 'mobile' && !mobileMoneyAvailable) || (checkoutForm.paymentMethod === 'bnpl' && bnplEligibility?.eligible === false)))}
               className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-50"
             >
               {placingOrder && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-              Place Order
+              {retryOrder ? 'Retry order' : 'Place Order'}
             </Button>
           </div>
         </DialogContent>
@@ -1403,7 +1443,9 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                 <span>{loyaltyMessage}</span>
               </div>
             )}
-            <p className="text-sm text-slate-300">{checkoutPayment ? socialPaymentMessage[checkoutPayment.paymentState]
+            <p className="text-sm text-slate-300">{checkoutPayment?.paymentState === 'PENDING'
+              ? 'Approve the mobile-money prompt if it arrives. This page updates when PalmPesa verifies the payment.'
+              : checkoutPayment ? socialPaymentMessage[checkoutPayment.paymentState]
               : 'The store will contact you to confirm your pickup or delivery details.'}</p>
           </div>
         </DialogContent>

@@ -1,0 +1,51 @@
+name: Windows upgrade and restore pilot
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-upgrade-pilot.yml
+      - scripts/verify-windows-upgrade-pilot.ps1
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  published-baseline:
+    if: github.repository == 'KobepayTech/kobeOs' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/kobeos-platform-release-candidate'
+    runs-on: windows-2025
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download pinned published baseline and clean-tested draft artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'KobeOS-Upgrade-Pilot'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $baseline = Join-Path $work 'baseline.exe'
+          $zip = Join-Path $work 'candidate.zip'
+          Invoke-WebRequest 'https://github.com/KobepayTech/kobeOs/releases/download/v1.11.1/KobeOS-Setup-1.11.1.exe' -OutFile $baseline -TimeoutSec 420
+          if ((Get-FileHash -LiteralPath $baseline).Hash -ine '4e8daf416581ac194860cf74dfe94fbfbdca59df72588eb8bb462c5a04717dcf') { throw 'Published baseline SHA-256 mismatch.' }
+          $artifact = 'repos/KobepayTech/kobeOs/actions/artifacts/16663773561'
+          $info = gh api $artifact | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $info.expired -or $info.workflow_run.head_sha -ne 'de48c9bbed0d39f114f384973cc5e6568308b9f2') { throw 'Candidate artifact metadata did not match the clean-tested commit.' }
+          gh api "$artifact/zip" > $zip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip).Hash -ine '0f871ea0b04e84681400d4c9c4a90d33e2c11e7b2de7747b3de6b7a6649f7787') { throw 'Candidate ZIP SHA-256 mismatch.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $work 'candidate')
+          Remove-Item -LiteralPath $zip
+      - name: Install a test-only SQL client
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'KobeOS-Upgrade-Pilot'
+          npm install --prefix $work --ignore-scripts --no-save --no-audit --no-fund pg@8.20.0
+          if ($LASTEXITCODE -ne 0) { throw 'The test-only SQL client did not install.' }
+      - name: Test install over a synthetic legacy profile and restore the snapshot
+        shell: pwsh
+        run: ./scripts/verify-windows-upgrade-pilot.ps1 -Work (Join-Path $env:RUNNER_TEMP 'KobeOS-Upgrade-Pilot')

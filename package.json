@@ -9,7 +9,7 @@
     "typecheck": "tsc -b",
     "build:frontend": "vite build",
     "build": "npm run typecheck && npm run build:frontend",
-    "test": "vitest run && node --test scripts/qwen3-edition.node-test.cjs",
+    "test": "vitest run && node --test scripts/qwen3-edition.node-test.cjs scripts/desktop-single-instance.node-test.cjs scripts/desktop-startup-recovery.node-test.cjs",
     "test:watch": "vitest",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -33,7 +33,7 @@
     "models:football:train": "python3 scripts/build-football-vision.py --mode train",
     "models:football:export": "python3 scripts/build-football-vision.py --mode export",
     "models:football:bundle": "python3 scripts/build-football-vision.py --mode bundle",
-    "build:bundle": "cd server && npx ncc build src/main.ts -o ../electron/server-bundle --minify --no-source-map-register && node ../scripts/copy-sharp-runtime.cjs && node ../scripts/copy-ocr-runtime.cjs && node ../scripts/ensure-commonjs-bundle.cjs",
+    "build:bundle": "cd server && npx ncc build src/main.ts -o ../electron/server-bundle --minify --external sharp --no-source-map-register && node ../scripts/copy-sharp-runtime.cjs && node ../scripts/copy-ocr-runtime.cjs && node ../scripts/ensure-commonjs-bundle.cjs",
     "usb:write": "sudo node scripts/write-usb.js",
     "security:engine:clone": "node scripts/install-kobe-security-engine.cjs",
     "security:engine:docker": "docker compose -f docker/ruview-kobe-security.compose.yml up -d",
@@ -172,7 +172,12 @@
     "extraResources": [
       {
         "from": "electron/server-bundle",
-        "to": "server-bundle"
+        "to": "server-bundle",
+        "filter": ["**/*", "!node_modules{,/**}"]
+      },
+      {
+        "from": "electron/server-bundle/node_modules",
+        "to": "server-bundle/node_modules"
       },
       {
         "from": "build/kobeos-release.pub",

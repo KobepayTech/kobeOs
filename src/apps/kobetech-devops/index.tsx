@@ -1117,8 +1117,8 @@ export default function KobetechDevops() {
           <div className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.02]">
             <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400 text-[10px] font-bold">JD</div>
             <div className="flex-1 min-w-0">
-              <p className="text-[11px] text-white font-medium truncate">John Doe</p>
-              <p className="text-[9px] text-slate-500">Lead Developer</p>
+              <p className="text-[11px] text-white font-medium truncate">Example operator</p>
+              <p className="text-[9px] text-slate-500">Demo workspace</p>
             </div>
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           </div>
@@ -1140,6 +1140,9 @@ export default function KobetechDevops() {
           </div>
         </header>
 
+        <p role="status" className="mx-6 mt-4 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Preview data. This workspace is not connected to live commits, deployments, feature flags or issue tracking.
+        </p>
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-6">
           {renderModule()}

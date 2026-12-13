@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { openBusinessSetup } from './GuidedBusinessSetup';
+import { useKobeCopy } from '@/lib/kobe-language';
 import { Check, ChevronRight, X } from 'lucide-react';
 import {
   OnboardingState,
@@ -22,6 +24,7 @@ import {
  * checklist being told about it.
  */
 export default function OnboardingChecklist({ onNavigate }: { onNavigate?: (href: string) => void }) {
+  const t = useKobeCopy();
   const [state, setState] = useState<OnboardingState | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -57,20 +60,20 @@ export default function OnboardingChecklist({ onNavigate }: { onNavigate?: (href
 
   return (
     <section
-      aria-label="Set up KobeOS"
-      className="rounded-xl border border-slate-700 bg-slate-900/95 p-4 text-slate-100 shadow-xl w-[22rem]"
+      aria-label={t("Set up KobeOS", "Andaa KobeOS")}
+      className="rounded-xl border border-slate-700 bg-slate-900/95 p-4 text-slate-100 shadow-xl w-full max-h-[65dvh] overflow-auto"
     >
       <header className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-bold">Finish setting up</h2>
+          <h2 className="text-sm font-bold">{t("Finish setting up", "Kamilisha maandalizi")}</h2>
           <p className="text-xs text-slate-400">
-            {state.completedCount} of {state.totalCount} done
-            {pending.length ? ` · ${pending.length} left` : ''}
+            {t(`${state.completedCount} of ${state.totalCount} done`, `Hatua ${state.completedCount} kati ya ${state.totalCount} zimekamilika`)}
+            {pending.length ? t(` · ${pending.length} left`, ` · Zimebaki ${pending.length}`) : ''}
           </p>
         </div>
         <button
           type="button"
-          aria-label="Dismiss setup checklist"
+          aria-label={t("Dismiss setup checklist", "Ficha orodha ya maandalizi")}
           disabled={busy}
           onClick={() => act(dismissOnboarding)}
           className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100 disabled:opacity-50"
@@ -109,6 +112,7 @@ function StepRow({
   onGo: (href: string) => void;
   onSkip: () => void;
 }) {
+  const t = useKobeCopy();
   const copy = STEP_COPY[step.step];
   if (!copy) return null;
 
@@ -125,10 +129,10 @@ function StepRow({
         </span>
         <div className="min-w-0 flex-1">
           <p className={`text-xs font-semibold ${step.done ? 'text-emerald-300 line-through' : ''}`}>
-            {copy.title}
-            {step.skipped && !step.done ? <span className="ml-1 font-normal text-slate-500">· skipped</span> : null}
+            {t(copy.title, copy.sw.title)}
+            {step.skipped && !step.done ? <span className="ml-1 font-normal text-slate-500">{t('· skipped', '· imerukwa')}</span> : null}
           </p>
-          {!step.done ? <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{copy.detail}</p> : null}
+          {!step.done ? <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{t(copy.detail, copy.sw.detail)}</p> : null}
         </div>
       </div>
 
@@ -136,10 +140,10 @@ function StepRow({
         <div className="mt-2 flex items-center gap-2 pl-[26px]">
           <button
             type="button"
-            onClick={() => onGo(copy.href)}
+            onClick={() => copy.href ? onGo(copy.href) : openBusinessSetup()}
             className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[11px] font-bold hover:bg-indigo-500"
           >
-            {copy.action} <ChevronRight className="h-3 w-3" />
+            {t(copy.action, copy.sw.action)} <ChevronRight className="h-3 w-3" />
           </button>
           {!step.skipped ? (
             <button
@@ -148,7 +152,7 @@ function StepRow({
               onClick={onSkip}
               className="rounded px-2 py-1 text-[11px] text-slate-400 hover:text-slate-200 disabled:opacity-50"
             >
-              Skip
+              {t("Skip", "Ruka")}
             </button>
           ) : null}
         </div>

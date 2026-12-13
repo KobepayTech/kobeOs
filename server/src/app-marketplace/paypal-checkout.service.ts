@@ -29,8 +29,12 @@ export class PayPalCheckoutService {
       !!this.config.get<string>('PAYPAL_CLIENT_SECRET');
   }
 
+  checkoutMode(): 'live' | 'sandbox' {
+    return this.config.get<string>('PAYPAL_ENV', 'sandbox') === 'live' ? 'live' : 'sandbox';
+  }
+
   private get apiBase(): string {
-    return this.config.get<string>('PAYPAL_ENV', 'sandbox') === 'live'
+    return this.checkoutMode() === 'live'
       ? 'https://api-m.paypal.com'
       : 'https://api-m.sandbox.paypal.com';
   }

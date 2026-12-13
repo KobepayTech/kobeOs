@@ -168,6 +168,8 @@ export interface CheckoutPaymentDetails {
   couponId?: string;
   loyaltyCustomerId?: string;
   rewardCustomerId?: string;
+  /** Hash of the original public storefront mobile checkout. Live orders use their reservation ID. */
+  storefrontRequestHash?: string;
   providerOrderId?: string;
   providerReference?: string | null;
 }

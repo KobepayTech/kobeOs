@@ -29,8 +29,9 @@ function copyDependency(name, fromRequire) {
     }
     directory = path.dirname(directory);
   }
-  throw new Error('Cannot locate OCR dependency ' + name);
+  throw new Error('Cannot locate bundled runtime dependency ' + name);
 }
 
 copyDependency('tesseract.js', serverRequire);
-console.log('Bundled Tesseract OCR and its runtime dependencies');
+copyDependency('sharp', serverRequire);
+console.log('Bundled Tesseract OCR, Sharp, and their JavaScript runtime dependencies');

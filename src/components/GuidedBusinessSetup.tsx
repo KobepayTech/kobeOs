@@ -1,3 +1,5 @@
+import { LanguageChoices } from "./LanguageChoices";
+import { useKobeCopy, useKobeLanguage } from "@/lib/kobe-language";
 import { useOSStore } from "@/os/store";
 import { useCallback, useEffect, useState } from "react";
 import { Sparkles, X, ArrowRight, Upload, Check, Loader2 } from "lucide-react";
@@ -56,17 +58,32 @@ const control =
 const button =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 font-semibold text-slate-950 disabled:opacity-40";
 
+const OPEN_BUSINESS_SETUP = 'kobeos:open-business-setup';
+
+export function openBusinessSetup() {
+  window.dispatchEvent(new Event(OPEN_BUSINESS_SETUP));
+}
+
 export default function GuidedBusinessSetup({
   firstRun = false,
   onComplete,
   onDefer,
+  onChooseApps,
+  accountName,
 }: {
   firstRun?: boolean;
   onComplete?: () => void;
   onDefer?: () => void;
+  onChooseApps?: () => void;
+  accountName?: string;
 } = {}) {
   const [open, setOpen] = useState(false);
-  const [profile, setProfile] = useState<SetupProfile>(DEFAULT_SETUP);
+  const t = useKobeCopy();
+  const selectedLanguage = useKobeLanguage();
+  const languageName = selectedLanguage === "sw" ? "Kiswahili" : "English";
+  const [profile, setProfile] = useState<SetupProfile>(() => ({
+    ...DEFAULT_SETUP, language: languageName, ...(accountName ? { displayName: accountName } : {}),
+  }));
   const [step, setStep] = useState(0);
   const [hasInstallAnswers, setHasInstallAnswers] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -95,17 +112,23 @@ export default function GuidedBusinessSetup({
   const photo = photos[index];
 
   useEffect(() => {
+    if (firstRun) setProfile(current => ({ ...current, language: languageName }));
+  }, [firstRun, languageName]);
+
+  useEffect(() => {
     if (!getToken()) {
       if (firstRun) setOpen(true);
       return;
     }
     let alive = true;
-    request("/onboarding/guided")
+    api<unknown>("/onboarding/guided", {
+      offlineFallback: false, signal: AbortSignal.timeout(3500),
+    })
       .then(async (r) => {
         if (!alive) return;
         const saved = apiObject<SetupProfile>(r);
         if (saved?.businessType) {
-          setProfile(saved);
+          setProfile(firstRun ? { ...saved, language: languageName } : saved);
           // An account setup already saved to the server takes precedence.
           await window.kobeOS?.system?.clearInstallSetup?.();
           if (!alive) return;
@@ -116,16 +139,13 @@ export default function GuidedBusinessSetup({
             installed?.businessType &&
             installed.businessType in BUSINESS_GUIDES
           ) {
-            setProfile({ ...DEFAULT_SETUP, ...installed });
+            setProfile({ ...DEFAULT_SETUP, ...installed, ...(firstRun ? { language: languageName } : {}) });
             setHasInstallAnswers(true);
           }
         }
-        // Offer setup on first authenticated launch without blocking the desktop.
-        if (
-          firstRun ||
-          (!saved?.completed && !sessionStorage.getItem("kobe-guided-later"))
-        )
-          setOpen(true);
+        // The desktop is an explicit escape hatch. Never reopen the wizard
+        // there without a user action, including after restarting the app.
+        if (firstRun) setOpen(true);
       })
       .catch(() => {
         if (alive && firstRun) setOpen(true);
@@ -133,6 +153,13 @@ export default function GuidedBusinessSetup({
     return () => {
       alive = false;
     };
+  }, [firstRun]);
+
+  useEffect(() => {
+    if (firstRun) return;
+    const openSetup = () => setOpen(true);
+    window.addEventListener(OPEN_BUSINESS_SETUP, openSetup);
+    return () => window.removeEventListener(OPEN_BUSINESS_SETUP, openSetup);
   }, [firstRun]);
 
   useEffect(() => {
@@ -541,7 +568,6 @@ export default function GuidedBusinessSetup({
     );
   };
   const close = (completed = false) => {
-    sessionStorage.setItem("kobe-guided-later", "1");
     setOpen(false);
     if (standalone) {
       setStandalone(null);
@@ -553,14 +579,13 @@ export default function GuidedBusinessSetup({
 
   return (
     <>
-      {!firstRun && (
-        <button
-          className="fixed bottom-20 left-4 z-40 flex items-center gap-2 rounded-full bg-slate-950 px-4 py-3 text-sm text-emerald-300 shadow-xl"
-          onClick={() => setOpen(true)}
-        >
-          <Sparkles size={18} /> AI business setup
-        </button>
-      )}
+      {firstRun && !open && <main className="grid min-h-[100dvh] place-items-center bg-[#071321] px-5 text-white">
+        <section className="text-center">
+          <h1 className="text-xl font-semibold">{t("Preparing business setup", "Tunaandaa mipangilio ya biashara")}</h1>
+          <p role="status" className="my-3 text-sm text-slate-300">{t("Looking for your saved choices. This is optional.", "Tunatafuta chaguo zako. Hatua hii si ya lazima.")}</p>
+          <button type="button" className="rounded-xl border px-4 py-2" onClick={() => close()}>{t("Open desktop now", "Fungua eneo kazi sasa")}</button>
+        </section>
+      </main>}
       {open && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/80 p-3 backdrop-blur-sm">
           <section
@@ -577,7 +602,7 @@ export default function GuidedBusinessSetup({
                 <h2 id="guided-title" className="mt-1 text-2xl font-semibold">
                   {standalone
                     ? `Add ${guide.noun}s from photos`
-                    : "Let’s set up together"}
+                    : t("Let’s set up together", "Tuandae KobeOS pamoja")}
                 </h2>
               </div>
               <button
@@ -599,10 +624,10 @@ export default function GuidedBusinessSetup({
             {!standalone && (
               <div className="flex flex-wrap gap-3 border-b border-slate-700 px-5 py-3 text-sm">
                 {[
-                  "Your business",
-                  "Photos to inventory",
-                  "Agents & automations",
-                  "Ready",
+                  t("Your business", "Biashara yako"),
+                  t("Photos to inventory", "Picha hadi orodha ya bidhaa"),
+                  t("Agents & automations", "Mawakala na kazi za kiotomatiki"),
+                  t("Ready", "Tayari"),
                 ].map((label, i) => (
                   <span
                     key={label}
@@ -615,10 +640,19 @@ export default function GuidedBusinessSetup({
                 ))}
               </div>
             )}
+            {firstRun && step === 0 && <nav aria-label={t("Other setup options", "Chaguo nyingine za maandalizi")} className="flex flex-wrap gap-2 border-b border-slate-700 px-5 py-3 text-sm">
+              <button type="button" className="rounded-lg border border-slate-500 px-3 py-2" onClick={() => close()}>
+                {t("Skip business setup", "Ruka maandalizi ya biashara")}
+              </button>
+              {onChooseApps && <button type="button" className="rounded-lg border border-slate-500 px-3 py-2" onClick={onChooseApps}>
+                {t("Choose apps first", "Chagua programu kwanza")}
+              </button>}
+              <LanguageChoices compact />
+            </nav>}
             <div className="space-y-5 p-5 sm:p-8">
               {step === 0 && (
                 <BusinessSetupInterview
-                  initialQuestion={hasInstallAnswers ? 6 : 0}
+                  initialQuestion={hasInstallAnswers ? 6 : firstRun && profile.displayName ? 1 : 0}
                   profile={profile}
                   change={setProfile}
                   busy={busy}

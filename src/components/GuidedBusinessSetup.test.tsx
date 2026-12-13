@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import GuidedBusinessSetup from "./GuidedBusinessSetup";
+import GuidedBusinessSetup, { openBusinessSetup } from "./GuidedBusinessSetup";
 import { api, listingApi } from "@/lib/api";
 import { openPhotoIntake } from "@/lib/guided-setup";
 vi.mock("@/os/registry", () => ({ appCatalogue: [] }));
@@ -57,7 +57,7 @@ beforeEach(() => {
   vi.mocked(listingApi).mockReset();
 });
 afterEach(cleanup);
-function setup(photos: unknown[] = []) {
+function setup(photos: unknown[] = [], open = true) {
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === "/onboarding/guided") return profile as never;
     if (path === "/media/inbox") return photos as never;
@@ -67,6 +67,7 @@ function setup(photos: unknown[] = []) {
     return {} as never;
   });
   render(<GuidedBusinessSetup />);
+  if (open) act(openBusinessSetup);
 }
 const next = () =>
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -121,15 +122,17 @@ function answerPhotoWithVariant() {
 
 describe("AI business setup", () => {
   it("can be postponed from the welcome question", async () => {
-    setup();
+    setup([], false);
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(openBusinessSetup);
     await screen.findByLabelText("Name or nickname");
     fireEvent.click(
       screen.getByRole("button", { name: "Continue setup later" }),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "AI business setup" }),
-    ).toBeTruthy();
+    act(openBusinessSetup);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
   it("saves separate names and advances to the next photo after recording the discount and variant", async () => {
@@ -252,8 +255,7 @@ describe("AI business setup", () => {
           ] as never)
         : ({ entityId: "listing", name: "Mbezi apartment" } as never),
     );
-    setup();
-    await screen.findByRole("dialog");
+    setup([], false);
     act(() => openPhotoIntake("property"));
     await screen.findByText("What space are you listing?");
     fill("Property type", "Apartment");

@@ -1,0 +1,95 @@
+/* An owner workspace is often a narrow window inside the desktop. */
+.property-workspace {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: #0f172a;
+  background: #f7f8fa;
+}
+.property-rail {
+  flex: 0 0 9.75rem;
+  overflow: auto;
+  padding: .75rem;
+  border-right: 1px solid #e2e8f0;
+  background: #f0f3f7;
+}
+.property-rail nav { display: flex; flex-direction: column; gap: .2rem; }
+.property-rail nav + nav { border-top: 1px solid #e2e8f0; margin-top: .75rem; padding-top: .75rem; }
+.property-rail button {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 2.25rem;
+  padding: .25rem .65rem;
+  border-radius: .55rem;
+  color: #475569;
+  text-align: left;
+  white-space: nowrap;
+  font-size: .8125rem;
+  font-weight: 550;
+}
+.property-rail button:hover { background: #e4eaf2; color: #0f172a; }
+.property-rail button[aria-current="page"] { background: #dce9f9; color: #174880; font-weight: 700; }
+.property-rail button:focus-visible, .property-primary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.property-content { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.property-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  gap: .75rem 1.25rem;
+  padding: 1rem 1.25rem;
+  background: #fff;
+  border-bottom: 1px solid #e2e8f0;
+}
+.property-section-heading h1 { font-size: 1.625rem; line-height: 1.15; font-weight: 650; letter-spacing: -.035em; }
+.property-section-heading p { margin-top: .3rem; font-size: .8125rem; color: #475569; }
+.property-section-controls, .property-scope { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.property-scope { font-size: .75rem; font-weight: 600; color: #475569; }
+.property-scope select { min-width: 0; width: clamp(8rem, 24cqi, 13rem); }
+.property-list-toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.property-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.5rem;
+  border: 1px solid #b9cce5;
+  border-radius: 1rem;
+  background: #eef4fc;
+}
+.property-start p { font-size: .7rem; letter-spacing: .12em; color: #24578e; font-weight: 700; }
+.property-start h2 { margin: .25rem 0; font-size: 1.15rem; font-weight: 700; }
+.property-start span { color: #475569; font-size: .875rem; }
+.property-workspace .property-primary, [data-surface="light"] .property-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: .4rem .8rem;
+  gap: .35rem;
+  flex: 0 0 auto;
+  border-radius: .6rem;
+  background: #2563eb;
+  color: #fff;
+  font-size: .8rem;
+  font-weight: 650;
+}
+.property-primary:hover { background: #1d4ed8; }
+.property-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.property-editor { max-height: min(92dvh, 34rem); overflow: auto; }
+@container (min-width: 56rem) {
+  .property-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 40rem) {
+  .property-rail { flex: 0 0 7rem; padding: .4rem; }
+  .property-rail button { padding-inline: .3rem; font-size: .73rem; gap: .35rem; }
+  .property-rail button svg { width: .85rem; }
+  .property-section-heading { padding: .75rem 1rem; }
+  .property-section-heading h1 { font-size: 1.3rem; }
+}

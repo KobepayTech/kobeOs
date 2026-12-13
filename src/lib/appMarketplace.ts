@@ -1,4 +1,5 @@
 import { api, apiArray, apiObject } from './api';
+import { getStoredAuthUser } from './auth';
 
 export type AppAccess = 'trial' | 'active' | 'expired' | 'pending' | 'failed';
 
@@ -33,15 +34,17 @@ export const CORE_APP_IDS = [
   'kobe-home',
   'package-manager',
   'settings',
+  'subscriptions',
   'file-manager',
   'cargo-tz-ops',
 ] as const;
 
-const ENTITLEMENT_CACHE_KEY = 'kobeos.app.entitlements.v1';
+const entitlementCacheKey = (owner: string) => `kobeos.app.entitlements.v2:${owner}`;
 
-function readCachedEntitlements(): AppEntitlementSnapshot[] {
+function readCachedEntitlements(owner: string | undefined): AppEntitlementSnapshot[] {
+  if (!owner) return [];
   try {
-    const raw = localStorage.getItem(ENTITLEMENT_CACHE_KEY);
+    const raw = localStorage.getItem(entitlementCacheKey(owner));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -51,36 +54,41 @@ function readCachedEntitlements(): AppEntitlementSnapshot[] {
   }
 }
 
-function writeCachedEntitlements(rows: AppEntitlementSnapshot[]) {
-  try { localStorage.setItem(ENTITLEMENT_CACHE_KEY, JSON.stringify(rows)); }
+function writeCachedEntitlements(owner: string | undefined, rows: AppEntitlementSnapshot[]) {
+  if (!owner) return;
+  try { localStorage.setItem(entitlementCacheKey(owner), JSON.stringify(rows)); }
   catch { /* Storage can be unavailable in restricted browser contexts. */ }
 }
 
 export async function listAppEntitlements() {
+  const owner = getStoredAuthUser()?.id;
   try {
     const response = await api<unknown>('/app-marketplace/apps', {
       offlineFallback: false,
     });
     const rows = apiArray<AppEntitlementSnapshot>(response, ['entitlements', 'apps']);
-    writeCachedEntitlements(rows);
+    if (getStoredAuthUser()?.id !== owner) return [];
+    writeCachedEntitlements(owner, rows);
     return rows;
   } catch {
     // Offline KobeOS may continue using the last entitlement snapshot that was
     // actually issued by the backend. On a first offline launch there is no
     // fabricated entitlement: only CORE_APP_IDS remain available.
-    return readCachedEntitlements();
+    return getStoredAuthUser()?.id === owner ? readCachedEntitlements(owner) : [];
   }
 }
 
 export async function installMarketplaceApp(appId: string) {
+  const owner = getStoredAuthUser()?.id;
   const response = await api<unknown>(
     `/app-marketplace/apps/${encodeURIComponent(appId)}/install`,
     { method: 'POST', body: '{}', offlineFallback: false },
   );
   const record = apiObject<AppEntitlementSnapshot>(response);
   if (!record?.appId) throw new Error('The App Store returned an invalid installation record.');
-  const cached = readCachedEntitlements().filter((row) => row.appId !== record.appId);
-  writeCachedEntitlements([...cached, record]);
+  if (getStoredAuthUser()?.id !== owner) throw new Error('The signed-in account changed. Open the App Store again.');
+  const cached = readCachedEntitlements(owner).filter((row) => row.appId !== record.appId);
+  writeCachedEntitlements(owner, [...cached, record]);
   return record;
 }
 

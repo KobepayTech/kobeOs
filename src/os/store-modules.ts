@@ -189,7 +189,7 @@ const MODULE_DEFINITIONS: Array<Omit<StoreModule, 'version'>> = [
  */
 export const PLATFORM_SERVICE_APP_IDS = new Set([
   'kobe-home',
-  'app-store', 'file-manager', 'terminal', 'settings', 'system-settings',
+  'app-store', 'file-manager', 'terminal', 'settings', 'system-settings', 'subscriptions',
   'task-manager', 'package-manager', 'backup-restore', 'password-manager',
   'browser', 'kobe-assistant', 'kobe-models', 'kobe-agents',
   'kobetech-admin', 'kobetech-devops',

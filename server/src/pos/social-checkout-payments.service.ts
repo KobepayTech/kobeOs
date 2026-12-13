@@ -25,17 +25,27 @@ export class SocialCheckoutPaymentsService {
     private readonly config: ConfigService,
   ) {}
 
+  private async paymentContext(ownerId: string) {
+    if (!this.provider.isConfigured()) return null;
+    const callbackUrl = this.provider.callbackBase.replace(/\/+$/, '') + CALLBACK_PATH;
+    if (!callbackUrl.startsWith('https://')) return null;
+    const merchant = await this.orders.manager.getRepository(User).findOne({ where: { id: ownerId }, select: { email: true } });
+    const email = this.config.get<string>('PALMPESA_CHECKOUT_EMAIL')?.trim() || merchant?.email || '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    return { email, callbackUrl };
+  }
+
+  async isAvailable(ownerId: string) {
+    return !!(await this.paymentContext(ownerId));
+  }
+
   async prepare(ownerId: string, phone: string) {
-    if (!this.provider.isConfigured()) throw new ServiceUnavailableException('Mobile money is unavailable for this shop.');
+    const context = await this.paymentContext(ownerId);
+    if (!context) throw new ServiceUnavailableException('Mobile money is unavailable for this shop.');
     if (!/^(?:\+?255|0)?[67]\d{8}$/.test(phone.replace(/[\s-]/g, ''))) {
       throw new BadRequestException('Enter a valid Tanzanian mobile-money number.');
     }
-    const merchant = await this.orders.manager.getRepository(User).findOne({ where: { id: ownerId }, select: { email: true } });
-    const email = this.config.get<string>('PALMPESA_CHECKOUT_EMAIL')?.trim() || merchant?.email || '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ServiceUnavailableException('The shop needs a payment contact email.');
-    const callbackUrl = this.provider.callbackBase.replace(/\/+$/, '') + CALLBACK_PATH;
-    if (!callbackUrl.startsWith('https://')) throw new ServiceUnavailableException('Mobile money requires a public HTTPS callback.');
-    return { email, callbackUrl };
+    return context;
   }
 
   publicState(order: PosOrder) {

@@ -4,6 +4,7 @@ import { useOSStore } from './os/store';
 
 /** Labels shown on the real OS Desktop shortcuts (see src/os/Desktop.tsx appShortcuts) */
 const desktopShortcuts = [
+  'Subscriptions',
   'Messages',
   'Calendar',
   'Files',

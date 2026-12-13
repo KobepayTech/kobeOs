@@ -1,14 +1,18 @@
+import { LanguageSettingsSection } from './LanguageChoices';
+import { useKobeCopy } from '@/lib/kobe-language';
 import React, { useState } from 'react';
-import { Wifi, Volume2, Monitor, User, Shield, Power, Moon, Sun } from 'lucide-react';
+import { Globe, Wifi, Volume2, Monitor, User, Shield, Power, Moon, Sun } from 'lucide-react';
 
 export default function SystemSettings() {
   const [activeTab, setActiveTab] = useState('general');
+  const t = useKobeCopy();
   const [darkMode, setDarkMode] = useState(true);
   const [volume, setVolume] = useState(75);
   const [brightness, setBrightness] = useState(80);
 
   const tabs = [
-    { id: 'general', icon: <User size={20} />, label: 'General' },
+    { id: 'general', icon: <User size={20} />, label: t('General', 'Jumla') },
+    { id: 'language', icon: <Globe size={20} />, label: t('Language', 'Lugha') },
     { id: 'wifi', icon: <Wifi size={20} />, label: 'Network' },
     { id: 'display', icon: <Monitor size={20} />, label: 'Display' },
     { id: 'sound', icon: <Volume2 size={20} />, label: 'Sound' },
@@ -19,7 +23,7 @@ export default function SystemSettings() {
   return (
     <div className="flex h-full bg-gray-900 text-white">
       <div className="w-56 bg-gray-800/50 border-r border-gray-700 p-4">
-        <h2 className="text-lg font-bold mb-6 px-2">System Settings</h2>
+        <h2 className="text-lg font-bold mb-6 px-2">{t('System Settings', 'Mipangilio ya mfumo')}</h2>
         {tabs.map(tab => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)}
             className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg mb-1 transition-colors ${
@@ -30,6 +34,7 @@ export default function SystemSettings() {
         ))}
       </div>
       <div className="flex-1 p-6 overflow-y-auto">
+        {activeTab === 'language' && <LanguageSettingsSection />}
         {activeTab === 'general' && (
           <div className="max-w-xl space-y-4">
             <h3 className="text-xl font-bold mb-4">General</h3>

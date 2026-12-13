@@ -50,6 +50,20 @@ export class AppMarketplaceService {
     private readonly paypal: PayPalCheckoutService,
   ) {}
 
+  billingDetails() {
+    return {
+      trialDays: TRIAL_MS / DAY_MS,
+      periodDays: PAID_PERIOD_MS / DAY_MS,
+      priceTzs: APP_PRICE_TZS,
+      priceUsd: APP_PRICE_USD,
+      paymentMethods: {
+        palmPesa: this.palmPesa.isConfigured() ? 'configured' : 'unavailable',
+        paypal: !this.paypal.isConfigured() ? 'unavailable'
+          : this.paypal.checkoutMode() === 'sandbox' ? 'test' : 'configured',
+      },
+    };
+  }
+
   private appName(appId: string): string {
     return appId.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
   }

@@ -1,3 +1,4 @@
+import { socialPaymentMessage, type SocialPaymentState } from '../../public/social-checkout-payment';
 import { assetUrl } from '@/lib/api';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -217,10 +218,29 @@ export function WishlistPage({
   );
 }
 
+interface TrackedStoreOrder {
+  orderNumber: string;
+  status: string;
+  total: number | string;
+  currency: string;
+  paymentMethod: string;
+  paymentState?: SocialPaymentState | null;
+  items: Array<{ productName: string; quantity: number; lineTotal: number | string }>;
+  fulfillmentStatus?: 'NEW' | 'PREPARING' | 'READY' | 'COLLECTED' | null;
+}
+
+const paymentTitles: Record<SocialPaymentState, string> = {
+  PENDING: 'Awaiting payment',
+  PAID: 'Payment verified',
+  FAILED: 'Payment failed',
+  EXPIRED: 'Payment expired',
+  REVIEW: 'Payment needs review',
+};
+
 export function TrackOrderPage({ slug }: { slug: string }) {
   const [orderNumber, setOrderNumber] = useState('');
   const [phone, setPhone] = useState('');
-  const [result, setResult] = useState<unknown | null>(null);
+  const [result, setResult] = useState<TrackedStoreOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -235,9 +255,12 @@ export function TrackOrderPage({ slug }: { slug: string }) {
     try {
       const res = await fetch(
         `${API}/store/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderNumber.trim())}?phone=${encodeURIComponent(phone.trim())}`,
+        { cache: 'no-store' },
       );
       if (!res.ok) throw new Error(res.status === 404 ? 'Order not found' : `Failed (${res.status})`);
-      setResult(await res.json());
+      const tracked = await res.json() as TrackedStoreOrder;
+      if (!tracked?.orderNumber || !Array.isArray(tracked.items)) throw new Error('The store returned an invalid order record.');
+      setResult(tracked);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to look up');
     } finally {
@@ -245,23 +268,42 @@ export function TrackOrderPage({ slug }: { slug: string }) {
     }
   };
 
+  const payment = result?.paymentState;
+  const stages = { NEW: 'Waiting for preparation', PREPARING: 'Preparing', READY: 'Ready for handover', COLLECTED: 'Handed over' };
+  const fulfillment = result?.fulfillmentStatus ? stages[result.fulfillmentStatus] : null;
+  const title = payment ? paymentTitles[payment]
+    : result?.status === 'CANCELLED' ? 'Order cancelled'
+    : result?.status === 'REFUNDED' ? 'Order refunded'
+    : result?.status === 'COMPLETED' ? 'Order received'
+    : 'Awaiting shop confirmation';
   return (
     <div className="p-4 space-y-3 max-w-md">
       <div className="flex items-center gap-2">
         <PackageSearch className="w-4 h-4 text-blue-400" />
         <h2 className="text-base font-semibold">Track Your Order</h2>
       </div>
-      <p className="text-xs text-slate-400">Enter the order number from your receipt and the phone you checked out with.</p>
-      <Input value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} placeholder="Order number (e.g. KOBE-AB12CD)" className="bg-white/5 border-white/10 text-sm" />
-      <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className="bg-white/5 border-white/10 text-sm" />
+      <p className="text-xs text-slate-400">Enter your order reference and the phone you checked out with.</p>
+      <Input aria-label="Order number" value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} placeholder="Order number (e.g. KOBE-AB12CD)" className="bg-white/5 border-white/10 text-sm" />
+      <Input aria-label="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className="bg-white/5 border-white/10 text-sm" />
       <Button onClick={lookup} disabled={loading} className="bg-blue-600 hover:bg-blue-500 text-sm">
         {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Look up'}
       </Button>
-      {error && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded p-2">{error}</div>}
-      {!!result && (
-        <pre className="text-[11px] bg-slate-800/60 border border-white/10 rounded p-3 whitespace-pre-wrap text-slate-200">
-          {JSON.stringify(result, null, 2)}
-        </pre>
+      {error && <div role="alert" className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded p-2">{error}</div>}
+      {result && (
+        <section aria-label="Order status" className="space-y-2 rounded border border-white/10 bg-slate-800/60 p-3 text-sm text-slate-200">
+          <h3 className="font-semibold">{title}</h3>
+          <p className="font-mono text-xs">{result.orderNumber}</p>
+          {payment && <p>{payment === 'PENDING'
+            ? 'Approve the mobile-money prompt, then look up the order again for confirmation.'
+            : socialPaymentMessage[payment]}</p>}
+          {fulfillment && <p>Fulfillment: <span>{fulfillment}</span></p>}
+          <ul className="space-y-1 border-t border-white/10 pt-2">
+            {result.items.map((item, i) => <li key={i} className="flex justify-between gap-3">
+              <span>{item.quantity} × {item.productName}</span><span>{fmt(Number(item.lineTotal), result.currency)}</span>
+            </li>)}
+          </ul>
+          <p className="font-medium">Total: {fmt(Number(result.total), result.currency)}</p>
+        </section>
       )}
     </div>
   );

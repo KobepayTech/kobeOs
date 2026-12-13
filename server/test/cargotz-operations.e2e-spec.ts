@@ -183,4 +183,69 @@ describe('CargoTZ operational handoff', () => {
     send.mockRestore();
     configured.mockRestore();
   });
+
+  it('keeps the same collector’s two companies isolated across retry, intake and public tracking', async () => {
+    await resetDb(app);
+    async function signup(name: string) {
+      const { body } = await request(http).post('/api/auth/register')
+        .send({ email: `${name}@cargo-isolated.example`, password: 'Synthetic-Cargo123', displayName: name }).expect(201);
+      return { id: body.user.id as string, token: body.accessToken as string };
+    }
+    const [first, second, collector] = await Promise.all(['Blue Cargo', 'Gold Cargo', 'Collector'].map(
+      (label) => signup(label.toLowerCase().replaceAll(' ', '-')),
+    ));
+    type Account = typeof first;
+    const as = (user: Account, method: 'get' | 'post', path: string) =>
+      request(http)[method](`/api/${path}`).set('Authorization', `Bearer ${user.token}`);
+    const createInvite = async (user: Account, companyName: string) => {
+      const invite = await as(user, 'post', 'cargotz/collector-invites')
+        .send({ companyName, agentName: 'Collector', agentPhone: '0755550001' }).expect(201);
+      const accepted = await as(collector, 'post', 'cargotz/collector/accept')
+        .send({ token: invite.body.token }).expect(201);
+      expect(accepted.body.approved).toBe(false);
+      return { id: invite.body.id as string, accessId: accepted.body.id as string };
+    };
+    const a = await createInvite(first, 'Blue Cargo');
+    const b = await createInvite(second, 'Gold Cargo');
+    expect((await as(collector, 'get', 'cargotz/collector/companies').expect(200)).body).toEqual([]);
+    const payload = {
+      requestId: randomUUID(), ownerName: 'Synthetic goods owner', ownerPhone: '0755550001',
+      origin: 'Dar es Salaam', destination: 'Mbeya', description: 'Synthetic carton',
+      cartonCount: 1, handoff: 'DROPOFF', handoffLocation: 'Test warehouse',
+    };
+    const post = (accessId: string, destination = payload.destination) =>
+      as(collector, 'post', 'cargotz/collector/collections').send({ ...payload, accessId, destination });
+    await post(a.accessId).expect(403);
+    await as(first, 'post', `cargotz/collector-invites/${a.id}/approve`).expect(201);
+    await as(first, 'post', `cargotz/collector-invites/${b.id}/approve`).expect(404);
+    await post(b.accessId).expect(403);
+    await as(second, 'post', `cargotz/collector-invites/${b.id}/approve`).expect(201);
+    const companies = await as(collector, 'get', 'cargotz/collector/companies').expect(200);
+    expect(companies.body.map((row: { companyName: string }) => row.companyName)).toEqual(['Blue Cargo', 'Gold Cargo']);
+
+    const [one, retry, two] = await Promise.all([
+      post(a.accessId).expect(201), post(a.accessId).expect(201), post(b.accessId, 'Iringa').expect(201),
+    ]);
+    expect(one.body).toEqual(retry.body);
+    expect(one.body).toHaveLength(1);
+    expect(two.body).toHaveLength(1);
+    const firstTracking = one.body[0].trackingNumber;
+    const secondTracking = two.body[0].trackingNumber;
+    expect(firstTracking).not.toBe(secondTracking);
+    const intake = 'cargotz/operations/mine/intake';
+    await as(second, 'get', `${intake}/${firstTracking}`).expect(404);
+    await as(first, 'get', `${intake}/${secondTracking}`).expect(404);
+    await Promise.all([
+      as(first, 'post', `${intake}/${firstTracking}/confirm`).send({ weight: 2 }).expect(201),
+      as(first, 'post', `${intake}/${firstTracking}/confirm`).send({ weight: 2 }).expect(201),
+    ]);
+    const blue = await request(http).get(`/api/cargotz-track/${firstTracking}`).expect(200);
+    const gold = await request(http).get(`/api/cargotz-track/${secondTracking}`).expect(200);
+    expect(blue.body).toMatchObject({ destination: 'Mbeya', status: 'RECEIVED_AT_SHOP' });
+    expect(blue.body.timeline.map((event: { status: string }) => event.status))
+      .toEqual(['AWAITING_HANDOFF', 'RECEIVED_AT_SHOP']);
+    expect(gold.body).toMatchObject({ destination: 'Iringa', status: 'AWAITING_HANDOFF' });
+    expect(JSON.stringify([blue.body, gold.body])).not.toMatch(/Synthetic goods owner|0755550001|Synthetic carton/);
+  });
+
 });

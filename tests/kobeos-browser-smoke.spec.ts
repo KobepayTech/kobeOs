@@ -1,81 +1,105 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-const launcherApps = [
-  'KobeERP',
-  'KobeHotel',
-  'Hotel Security',
-  'Kobe Security',
-  'Kobe Studio',
-  'KobeCredit',
-  'KobeCargo',
-  'Settings',
-  'Files',
-  'App Store',
-  'Installer',
-];
+const fixture = {
+  accessToken: 'synthetic-test-token',
+  refreshToken: 'synthetic-refresh',
+  user: {
+    id: 'browser-fixture',
+    email: 'browser-fixture@example.test',
+    displayName: 'Amina Fixture',
+    phone: '+255700000001',
+  },
+};
 
-const implementedApps: Array<[string, RegExp]> = [
-  ['Kobe Security', /Security-company operations/i],
-  ['Hotel Security', /Room review/i],
-  ['Kobe Studio', /Media Studios/i],
-  ['Settings', /System Settings/i],
-  ['Files', /\/home\/kobeos/i],
-  ['App Store', /KobeOS App Store/i],
-  ['Installer', /Install KobeOS/i],
-];
-
-const placeholderApps = ['KobeERP', 'KobeHotel', 'KobeCredit', 'KobeCargo'];
-
-const appStoreModules = [
-  'KobeERP',
-  'KobeHotel',
-  'KobeCredit',
-  'KobeCargo',
-  'KobeAnalytics',
-  'KobeCRM',
-  'KobeCalendar',
-];
-
-async function closeTopWindow(page: import('@playwright/test').Page) {
-  await page.locator('button.bg-red-500').last().click();
+async function isolate(page: Page, baseURL: string) {
+  const origin = new URL(baseURL).origin;
+  const writes: { path: string; body: Record<string, unknown> }[] = [];
+  await page.routeWebSocket('**/*', socket => socket.close());
+  await page.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+    const path = url.pathname;
+    if (!['GET', 'HEAD'].includes(request.method())) {
+      writes.push({ path, body: request.postDataJSON() ?? {} });
+      if (path === '/api/auth/phone/request') return route.fulfill({ status: 201, json: { sent: true } });
+      if (path === '/api/auth/phone/verify') return route.fulfill({ status: 201, json: fixture });
+      return route.fulfill({ status: 403, json: { message: 'Unexpected write in browser smoke test.' } });
+    }
+    if (path.endsWith('/sign-in-methods')) {
+      return route.fulfill({ json: {
+        password: true, phoneCode: { enabled: true }, google: { enabled: true },
+        meta: { enabled: true }, tiktok: { enabled: false },
+      } });
+    }
+    if (path === '/api/onboarding') {
+      return route.fulfill({ json: { completed: false, completedCount: 0, totalCount: 3, steps: [] } });
+    }
+    if (path === '/api/onboarding/guided') return route.fulfill({ json: {} });
+    if (path.endsWith('/health')) return route.fulfill({ json: { status: 'ok' } });
+    return route.fulfill({ json: [] });
+  });
+  return writes;
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    window.localStorage.setItem('kobeos_user', 'Browser Smoke Tester');
-  });
+test.use({ serviceWorkers: 'block' });
+
+test('first run asks for language, lets guests explore, and keeps deferred setup deferred', async ({ page, baseURL }) => {
+  const writes = await isolate(page, baseURL!);
   await page.goto('/');
-  await expect(page.getByText('KobeOS').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'English or Kiswahili?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Kiswahili', exact: true }).click();
+  await page.getByRole('button', { name: 'Ruka kwa sasa', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Chunguza KobeOS' })).toBeVisible();
+  expect(writes).toEqual([]);
+  await page.getByRole('button', { name: 'Rudi kwenye usajili' }).click();
+  await page.getByRole('textbox', { name: /ungependa nikuitaje/i }).fill('Amina Fixture');
+  await page.getByRole('button', { name: 'Tuma jibu' }).click();
+  await expect(page.getByRole('button', { name: /Tumia TikTok.*haipatikani/i })).toBeDisabled();
+  await page.getByRole('button', { name: 'Namba ya simu', exact: true }).click();
+  await page.getByLabel(/Tutume msimbo/).fill(fixture.user.phone);
+  await page.getByRole('button', { name: 'Tuma jibu' }).click();
+  await page.getByLabel(/Umepokea msimbo/).fill('012345');
+  await page.getByRole('button', { name: 'Thibitisha msimbo' }).click();
+  await page.getByRole('button', { name: 'Ruka maandalizi ya biashara' }).click();
+  await expect(page.getByRole('heading', { name: 'Anzia hapa' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Anzia hapa' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(writes.map(({ path, body }) => [path, body.intent])).toEqual([
+    ['/api/auth/phone/request', 'signup'], ['/api/auth/phone/verify', 'signup'],
+  ]);
 });
 
-test('renders every desktop launcher app', async ({ page }) => {
-  for (const appName of launcherApps) {
-    await expect(page.getByText(appName, { exact: true }).first()).toBeVisible();
+test('the workspace routes to Property, subscriptions, setup and the catalogue without starting transactions', async ({ page, baseURL }) => {
+  const writes = await isolate(page, baseURL!);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(({ user, accessToken }) => {
+    localStorage.setItem('kobeos_auth_user', JSON.stringify(user));
+    localStorage.setItem('kobe_auth_token', accessToken);
+    localStorage.setItem(`kobeos_store_onboarding_deferred:${user.id}`, 'true');
+  }, fixture);
+  await page.goto('/');
+  const starter = page.getByRole('region', { name: 'Start here' });
+  await expect(starter).toBeVisible();
+  for (const action of [/Run a shop/, /Run a hotel/, /Manage cargo/]) {
+    await expect(starter.getByRole('button', { name: action })).toBeVisible();
   }
-});
-
-test('opens implemented desktop apps in Chromium', async ({ page }) => {
-  for (const [appName, expectedText] of implementedApps) {
-    await page.getByRole('button', { name: new RegExp(appName, 'i') }).first().click();
-    await expect(page.getByText(expectedText).first()).toBeVisible();
-    await closeTopWindow(page);
-  }
-});
-
-test('opens placeholder desktop apps without crashing', async ({ page }) => {
-  for (const appName of placeholderApps) {
-    await page.getByRole('button', { name: new RegExp(appName, 'i') }).first().click();
-    const placeholderText = new RegExp(`${appName.toLowerCase().replace('kobe', '')} module`, 'i');
-    await expect(page.getByText(placeholderText).first()).toBeVisible();
-    await closeTopWindow(page);
-  }
-});
-
-test('renders App Store module catalog', async ({ page }) => {
-  await page.getByRole('button', { name: /App Store/i }).first().click();
-  await expect(page.getByText(/KobeOS App Store/i).first()).toBeVisible();
-
-  for (const moduleName of appStoreModules) {
-    await expect(page.getByText(moduleName, { exact: true }).first()).toBeVisible();
-  }
+  await starter.getByRole('button', { name: /Manage properties/ }).click();
+  await expect(page.getByRole('heading', { name: 'Install Property Manager?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await starter.getByRole('button', { name: 'Plans & payments' }).click();
+  await expect(page.getByRole('heading', { name: 'Subscriptions & payments' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close window', exact: true }).click();
+  await starter.getByRole('button', { name: 'Business setup', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Let’s set up together' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue setup later' }).click();
+  await starter.getByRole('button', { name: 'All apps', exact: true }).click();
+  const catalogue = page.locator('[data-window-content]').last();
+  await expect(catalogue.getByText('KobeOS App Store', { exact: true })).toBeVisible();
+  await expect(catalogue.getByRole('heading', { name: 'Kobe Commerce', exact: true }).first()).toBeVisible();
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
 });

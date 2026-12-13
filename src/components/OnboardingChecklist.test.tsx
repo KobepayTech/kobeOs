@@ -60,7 +60,7 @@ describe('OnboardingChecklist', () => {
     await screen.findByText('Add your name');
     // A completed step keeps its title but loses its call to action.
     expect(screen.queryByText('Open settings')).toBeNull();
-    expect(screen.getByText('Open store settings')).toBeTruthy();
+    expect(screen.getByText('Open business setup')).toBeTruthy();
   });
 
   it('skips a step and takes the server\'s answer as the new state', async () => {

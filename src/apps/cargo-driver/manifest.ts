@@ -4,7 +4,7 @@ import type { AppManifest } from '@/os/types';
 export const manifest: AppManifest = {
   id: 'cargo-driver',
   name: 'Driver Mode',
-  description: 'Mobile-optimized delivery driver interface',
+  description: 'Driver availability and verified shipment assignments for operations staff',
   icon: 'Smartphone',
   category: 'erp',
   version: '1.0.0',
@@ -13,8 +13,8 @@ export const manifest: AppManifest = {
   minWidth: 360,
   minHeight: 500,
   singleton: true,
-  requiresAuth: false,
+  requiresAuth: true,
   permissions: [],
   subscriptionTier: 'pro',
-  component: lazy(() => import('../cargo/DriverMode')),
+  component: lazy(() => import('./index')),
 };

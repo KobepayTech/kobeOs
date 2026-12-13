@@ -418,7 +418,7 @@ function CashierPortal({ code: initialCode = '' }: { code?: string }) {
                 <button onClick={reset} className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-800"><ArrowLeft className="h-3.5 w-3.5" />Different token</button>
                 <div className="grid grid-cols-2 gap-4 rounded-2xl bg-slate-50 p-4 text-sm"><Field label="Payer" value={order.payer.name} /><Field label="Mobile" value={order.payer.phone || '-'} /><Field label="Property" value={order.property.name || '-'} /><Field label="Unit" value={order.property.unit || '-'} /><Field label="Invoice" value={order.invoiceReference || '-'} /><Field label="Expires" value={new Date(order.expiresAt).toLocaleString()} /></div>
                 <div className="grid grid-cols-3 gap-2"><AmountCard label="Expected" value={money(order.expectedAmount, order.currency)} /><AmountCard label="Already paid" value={money(order.paidAmount, order.currency)} /><AmountCard label="Remaining" value={money(order.remainingAmount, order.currency)} strong /></div>
-                {!canCollect && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">This order is {order.status.toLowerCase()} and cannot accept another payment.</div>}
+                {!canCollect && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">{order.status === 'CREATED' ? 'This code is not active. Ask the property office to print and activate the slip.' : `This order is ${order.status.toLowerCase()} and cannot accept another payment.`}</div>}
               </div>
             </section>
 

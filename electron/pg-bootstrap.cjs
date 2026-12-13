@@ -109,6 +109,8 @@ class PostgresManager {
     this.database      = opts.database || 'kobeos';
     this._process      = null;
     this._bins         = null;
+    this._windowsStarted = false;
+    this._windowsStop = null;
   }
 
   // ── Validation ──────────────────────────────────────────────────────────────
@@ -206,7 +208,68 @@ class PostgresManager {
 
   // ── start ───────────────────────────────────────────────────────────────────
 
+  async _runWindowsPgCtl(args, timeout) {
+    const bins = this._bins || this.validate();
+    await new Promise((resolve, reject) => {
+      const child = spawn(bins.pg_ctl, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout,
+        env: { ...process.env, LC_MESSAGES: 'C' },
+      });
+      let details = '';
+      const collect = (chunk) => { details = (details + chunk.toString()).slice(-4096); };
+      child.stdout.on('data', collect);
+      child.stderr.on('data', collect);
+      const closePipes = () => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      };
+      child.once('error', (error) => {
+        closePipes();
+        reject(error);
+      });
+      // pg_ctl waits for the server itself. On Windows a surviving
+      // descendant may keep a stdio handle open; waiting on 'close' would
+      // leave the splash up until the child-process timeout on every boot.
+      child.once('exit', (code, signal) => setImmediate(() => {
+        closePipes();
+        if (code === 0) {
+          resolve();
+        } else {
+          const output = details.trim();
+          reject(new Error(`PostgreSQL control command failed (${code ?? signal ?? 'unknown'}).${output ? '\n' + output : ''}`));
+        }
+      }));
+    });
+  }
+
+  async _startWindows() {
+    if (this._windowsStarted) return;
+    if (!await isPortFree(this.port)) {
+      throw new Error(`The KobeOS database port ${this.port} is already in use. Close any other KobeOS session and try again.`);
+    }
+
+    // pg_ctl starts PostgreSQL with a restricted Windows token. Launching
+    // postgres.exe directly inherits the installer's elevated token, which
+    // PostgreSQL correctly refuses. Do not remove the cluster's lock file.
+    const logFile = path.join(this.dataDir, 'kobeos-postgres.log');
+    await this._runWindowsPgCtl([
+      'start', '-D', this.dataDir, '-l', logFile, '-w', '-t', '60',
+      '-o', `-p ${this.port} -c listen_addresses=127.0.0.1 -c logging_collector=off`,
+    ], 65_000);
+    this._windowsStarted = true;
+    try {
+      await this._waitForReady();
+    } catch (error) {
+      await this.stop().catch(() => {});
+      throw error;
+    }
+    console.log(`[pg-bootstrap] PostgreSQL ready on 127.0.0.1:${this.port}`);
+  }
+
   async start() {
+    if (process.platform === 'win32') return this._startWindows();
     const bins = this._bins || this.validate();
 
     // Remove stale postmaster.pid
@@ -356,6 +419,16 @@ class PostgresManager {
   // ── stop ────────────────────────────────────────────────────────────────────
 
   async stop() {
+    if (this._windowsStop) return this._windowsStop;
+    if (this._windowsStarted) {
+      this._windowsStop = this._runWindowsPgCtl([
+        'stop', '-D', this.dataDir, '-m', 'fast', '-w', '-t', '30',
+      ], 35_000).then(() => {
+        this._windowsStarted = false;
+        console.log('[pg-bootstrap] PostgreSQL stopped');
+      }).finally(() => { this._windowsStop = null; });
+      return this._windowsStop;
+    }
     if (this._process) {
       console.log('[pg-bootstrap] Stopping postgres...');
       this._process.kill('SIGTERM');

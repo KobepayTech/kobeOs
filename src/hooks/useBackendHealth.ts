@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, apiBase, markBackendReachable, setRuntimeApiBase } from '@/lib/api';
 import { discoverLanBase, probeBase } from '@/lib/lan';
 import { useOSStore } from '@/os/store';
@@ -14,24 +14,38 @@ import { useOSStore } from '@/os/store';
  */
 export type BackendStatus = 'connecting' | 'online' | 'degraded' | 'offline';
 
+export type SyncHealth = { status: 'ok' | 'warn' | 'critical'; pending: number };
+const readSyncHealth = (value: unknown): SyncHealth | null => {
+  if (!value || typeof value !== 'object') return null;
+  const { status, pending } = value as Record<string, unknown>;
+  return (status === 'ok' || status === 'warn' || status === 'critical') &&
+    typeof pending === 'number' && Number.isSafeInteger(pending) && pending >= 0 ? { status, pending } : null;
+};
+
 export interface BackendHealth {
   status: BackendStatus;
   /** DB reachable per the server's SELECT 1 probe. */
   dbConnected: boolean;
   /** Epoch ms of the last completed probe, or 0 before the first. */
   lastChecked: number;
+  /** Server-wide queue signal, not confirmation of any particular transaction. */
+  sync: SyncHealth | null;
 }
 
 const POLL_MS = 20_000;
 const TIMEOUT_MS = 8_000;
 
-export function useBackendHealth(): BackendHealth {
+export function useBackendHealth(): BackendHealth & { checking: boolean; retry: () => void } {
   const addNotification = useOSStore((s) => s.addNotification);
   const [health, setHealth] = useState<BackendHealth>({
     status: 'connecting',
     dbConnected: false,
     lastChecked: 0,
+    sync: null,
   });
+  const [checking, setChecking] = useState(false);
+  const retryRef = useRef<() => void>(() => {});
+  const retry = useCallback(() => retryRef.current(), []);
 
   // Previous status, so we only notify on genuine transitions (not every poll).
   const prev = useRef<BackendStatus>('connecting');
@@ -58,8 +72,8 @@ export function useBackendHealth(): BackendHealth {
       } else if (next === 'degraded') {
         addNotification({
           type: 'warning',
-          title: 'Database unavailable',
-          message: 'KobeOS reached the server but the database is down. Some data may not load.',
+          title: 'Server not ready',
+          message: 'KobeOS reached the server, but some data services are not ready.',
         });
       } else if (next === 'offline' && was !== 'connecting') {
         addNotification({
@@ -81,7 +95,7 @@ export function useBackendHealth(): BackendHealth {
       markBackendReachable();
       if (!cancelled) {
         prev.current = 'online';
-        setHealth({ status: 'online', dbConnected: true, lastChecked: Date.now() });
+        setHealth({ status: 'online', dbConnected: true, lastChecked: Date.now(), sync: null });
         addNotification({ type: 'success', title: 'Connected over WiFi', message: 'No internet — KobeOS is talking to the server directly on your local network.' });
       }
       return true;
@@ -90,6 +104,7 @@ export function useBackendHealth(): BackendHealth {
     const probe = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
+      setChecking(true);
       const controller = new AbortController();
       activeController = controller;
       const to = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -106,7 +121,7 @@ export function useBackendHealth(): BackendHealth {
         if (cancelled) return;
         // The API deliberately returns 503 when its database is unavailable.
         const next: BackendStatus = db ? 'online'
-          : body?.status === 'error' && body?.db === 'disconnected' ? 'degraded'
+          : body && (res.status === 503 || (body.status === 'error' && body.db === 'disconnected')) ? 'degraded'
           : 'offline';
         if (next === 'offline' && (await tryLanFailover())) return;
         if (cancelled) return;
@@ -118,19 +133,19 @@ export function useBackendHealth(): BackendHealth {
             probeBase(API_BASE).then((ok) => { if (ok && !cancelled) setRuntimeApiBase(null); });
           }
         }
-        setHealth({ status: next, dbConnected: db, lastChecked: Date.now() });
+        setHealth({ status: next, dbConnected: db, lastChecked: Date.now(), sync: db ? readSyncHealth(body?.sync) : null });
         notifyTransition(next);
       } catch {
         if (cancelled) return;
         if (await tryLanFailover()) return;
         if (cancelled) return;
-        setHealth((h) => ({ ...h, status: 'offline', dbConnected: false, lastChecked: Date.now() }));
+        setHealth({ status: 'offline', dbConnected: false, lastChecked: Date.now(), sync: null });
         notifyTransition('offline');
       } finally {
         clearTimeout(to);
         inFlight = false;
         activeController = undefined;
-        if (!cancelled) timer = setTimeout(probe, POLL_MS);
+        if (!cancelled) { setChecking(false); timer = setTimeout(probe, POLL_MS); }
       }
     };
 
@@ -139,11 +154,13 @@ export function useBackendHealth(): BackendHealth {
     // Clear the pending scheduled probe before a manual one, so tab focus /
     // network-online events can't compound into multiple parallel poll loops.
     const onWake = () => { if (!cancelled) { if (timer) clearTimeout(timer); probe(); } };
+    retryRef.current = onWake;
     window.addEventListener('online', onWake);
     window.addEventListener('focus', onWake);
 
     return () => {
       cancelled = true;
+      retryRef.current = () => {};
       activeController?.abort();
       if (timer) clearTimeout(timer);
       window.removeEventListener('online', onWake);
@@ -151,5 +168,5 @@ export function useBackendHealth(): BackendHealth {
     };
   }, [addNotification]);
 
-  return health;
+  return { ...health, checking, retry };
 }

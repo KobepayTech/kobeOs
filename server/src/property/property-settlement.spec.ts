@@ -48,7 +48,7 @@ describe('Property balance codes', () => {
     const original = {
       id: 'original', ownerId: 'owner', code: 'RNTABCD234567', publicToken: 'original-qr',
       status: 'PARTIALLY_PAID', expectedAmount: 50_000, paidAmount: 30_000,
-      currency: 'TZS', chargeId: 'rent-charge', tenantId: 'tenant', unitId: 'unit',
+      currency: 'TZS', chargeId: null, tenantId: 'tenant', unitId: 'unit',
       invoiceReference: 'NOV-RENT', partialAllowed: true, allowedChannels: ['BANK'],
     };
     const repo = {
@@ -60,7 +60,7 @@ describe('Property balance codes', () => {
       dataSource: { transaction: (work: (manager: unknown) => unknown) => work({ getRepository: () => repo }) },
     });
     const next = await service.issueBalanceCode('owner', 'original');
-    expect(next).toMatchObject({ expectedAmount: 20_000, paidAmount: 0, chargeId: 'rent-charge', invoiceReference: 'NOV-RENT' });
+    expect(next).toMatchObject({ expectedAmount: 20_000, paidAmount: 0, chargeId: null, status: 'CREATED', invoiceReference: 'NOV-RENT' });
     expect(next.code).not.toBe(original.code);
     expect(next.publicToken).not.toBe(original.publicToken);
     expect(original).toMatchObject({ status: 'CANCELLED', paidAmount: 30_000 });
