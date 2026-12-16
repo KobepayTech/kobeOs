@@ -27,7 +27,7 @@ describe('public store address resolution', () => {
   it('reports outages without treating them as missing shops', async () => {
     vi.mocked(publicApi).mockRejectedValue(Object.assign(new Error('Backend unavailable'), { status: 503 }));
     render(<PublicCommerceSlug slug="test-shop" pathname="/shop/test-shop" />);
-    expect(await screen.findByText('Backend unavailable')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Shop unavailable' })).toBeInTheDocument();
     expect(publicApi).toHaveBeenCalledTimes(1);
   });
   it.each([['property', 'Property marketplace'], ['dealership', 'Dealer site']])('preserves the %s registry route', async (kind, text) => {
