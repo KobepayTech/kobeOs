@@ -1,6 +1,7 @@
+import { readOutageSnapshot, refreshSnapshot, shopRoute, snapshotEnabled, snapshotRoute } from './shop-snapshot.mjs';
 const SYSTEM_HOSTS = new Set(['api', 'app', 'www', 'lala', 'jumla', 'admin', 'desktop', 'staff', 'kobeos', 'tuma', 'mzigo', 'me', 'track', 'posys', 'cargo', 'cargotz', 'property', 'estate', 'pay', 'contract']);
 
-export async function handleRequest(request, env, originFetch = fetch) {
+export async function handleRequest(request, env, originFetch = fetch, ctx) {
   const url = new URL(request.url);
   const domain = env.TENANT_BASE_DOMAIN || 'kobeapptz.com';
   const label = url.hostname.endsWith(`.${domain}`) ? url.hostname.slice(0, -domain.length - 1) : '';
@@ -21,12 +22,23 @@ export async function handleRequest(request, env, originFetch = fetch) {
     }
   }
 
+  const snapshotRequest = snapshotRoute.exec(url.pathname);
+  if (snapshotRequest && request.method === 'GET') {
+    return readOutageSnapshot(env, snapshotRequest[1], url).catch(() =>
+      Response.json({ error: 'Outage catalogue unavailable.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }));
+  }
+
   // Never serve index.html for API requests or replay a customer's write.
   // The service binding reaches the independent cloud API, without resolving
   // the old tunnel DNS or depending on the Windows machine.
   if (url.hostname === `api.${domain}` || /^\/(?:api|socket\.io)(?:\/|$)/.test(url.pathname)) {
     try {
-      return await env.API.fetch(request);
+      const upstream = await env.API.fetch(request);
+      const shop = request.method === 'GET' && shopRoute.exec(url.pathname);
+      if (shop && ctx && snapshotEnabled(env, shop[1])) {
+        ctx.waitUntil(refreshSnapshot(env, shop[1], url, upstream.clone()).catch(() => {}));
+      }
+      return upstream;
     } catch {
       return Response.json({ error: 'The online service is temporarily unavailable. No automatic retry was made.' }, {
         status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '10' },
@@ -47,4 +59,4 @@ export async function handleRequest(request, env, originFetch = fetch) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export default { fetch: (request, env) => handleRequest(request, env) };
+export default { fetch: (request, env, ctx) => handleRequest(request, env, fetch, ctx) };

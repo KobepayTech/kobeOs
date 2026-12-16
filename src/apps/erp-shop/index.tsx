@@ -1,3 +1,4 @@
+import { OutageShop } from '@/public/OutageShop';
 import { readShopMode, ShopModePicker, StoreDiscover, type ShopMode } from './StoreDiscover';
 import { socialPaymentMessage, type SocialCheckoutPayment } from '../../public/social-checkout-payment';
 import { assetUrl } from '@/lib/api';
@@ -616,7 +617,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     setProducts([]);
     fetch(`${API}/store/${encodeURIComponent(slug)}?limit=100`)
       .then((r) => {
-        if (!r.ok) throw new Error(r.status === 404 ? 'Store not found' : 'Failed to load store');
+        if (!r.ok) throw new Error(r.status === 404 || r.status === 410 ? 'Store not found' : 'Failed to load store');
         return r.json();
       })
       .then((body: { settings: StoreSettings; products: Product[] }) => {
@@ -902,7 +903,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   }
 
   if (error) {
-    return (
+    const fallback = (
       <div className="flex flex-col items-center justify-center h-full gap-4 bg-slate-900">
         <AlertCircle className="w-10 h-10 text-red-400" />
         <p className="text-red-300 font-medium">{error}</p>
@@ -911,6 +912,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         </Button>
       </div>
     );
+    return data?.publicStore && error !== 'Store not found' ? <OutageShop key={slug} slug={slug} fallback={fallback} /> : fallback;
   }
 
   if (!settings) return null;
