@@ -64,71 +64,7 @@ function required(env, key) {
 function containerEnv(env) {
   const requested = String(env.KOBE_PENDING_STOREFRONTS || '');
   const slug = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-  const approved = new RegExp(`^${slug}(?:,${slug}){0,15}import { DurableObject } from 'cloudflare:workers';
-
-const PRIMARY_INSTANCE = 'kobeos-primary';
-const OPTIONAL_CONTAINER_ENV = [
-  'APP_FRONTEND_URL',
-  'SENDGRID_API_KEY',
-  'SMTP_HOST',
-  'SMTP_PORT',
-  'SMTP_USER',
-  'SMTP_PASS',
-  'WEBHOOK_SECRET',
-  'OLLAMA_URL',
-  'OLLAMA_MODEL',
-  'FOOTBALL_DATA_API_KEY',
-  'API_FOOTBALL_KEY',
-  'CF_API_TOKEN',
-  'CF_STREAM_API_TOKEN',
-  'CF_STREAM_ACCOUNT_ID',
-  'CF_ZONE_ID',
-  'CF_DOMAIN',
-  'REGISTRY_API_URL',
-  'SCRAPE_CREATORS_API_KEY',
-  'KOBETECH_SUPER_ADMIN_IDS',
-  'PALMPESA_API_TOKEN',
-  'PALMPESA_USER_ID',
-  'INSTAGRAM_APP_ID',
-  'INSTAGRAM_APP_SECRET',
-  'INSTAGRAM_REDIRECT_URI',
-  'INSTAGRAM_API_VERSION',
-  'INSTAGRAM_OAUTH_SCOPES',
-  'IG_WEBHOOK_VERIFY_TOKEN',
-  'GOOGLE_CLIENT_ID',
-  'GOOGLE_CLIENT_SECRET',
-  'GOOGLE_REDIRECT_URI',
-  'TIKTOK_CLIENT_KEY',
-  'TIKTOK_CLIENT_SECRET',
-  'TIKTOK_REDIRECT_URI',
-  'TIKTOK_CREATOR_REDIRECT_URI',
-  'TIKTOK_CREATOR_OAUTH_SCOPES',
-  'META_APP_ID',
-  'META_APP_SECRET',
-  'META_REDIRECT_URI',
-  'META_LOGIN_CONFIG_ID',
-  'META_GRAPH_VERSION',
-  'LICENSE_HMAC_SECRET',
-  'BEEM_API_KEY',
-  'BEEM_SECRET_KEY',
-  'BEEM_SOURCE_ADDR',
-  'BEEM_SMS_URL',
-  'FR24_API_KEY',
-  'FR24_API_BASE',
-  'FR24_API_VERSION',
-  'KOBE_MODELS_CDN_URL',
-];
-
-function required(env, key) {
-  const value = env[key];
-  if (value === undefined || value === null || String(value).trim() === '') {
-    throw new Error(`Missing required Cloudflare binding: ${key}`);
-  }
-  return String(value);
-}
-
-function containerEnv(env) {
-).test(requested) && !/\s/.test(requested) ? requested : '';
+  const approved = new RegExp('^' + slug + '(?:,' + slug + '){0,15}$').test(requested) && !/\s/.test(requested) ? requested : '';
   const values = {
     KOBE_PENDING_STOREFRONTS: approved,
     NODE_ENV: 'production',
