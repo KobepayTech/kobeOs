@@ -47,7 +47,7 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, 
         </div>
       </article>)}
     </div>
-    {products.length > 1 && <div className="absolute bottom-[calc(6rem+env(safe-area-inset-bottom))] right-2 flex flex-col gap-2 sm:right-5">
+    {products.length > 1 && <div className={`absolute right-2 flex flex-col gap-2 sm:right-5 ${onAdd ? 'bottom-[calc(6rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(11rem+env(safe-area-inset-bottom))]'}`}>
       <button type="button" aria-label="Previous product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(-1)}><ArrowUp aria-hidden size={18} /></button>
       <button type="button" aria-label="Next product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(1)}><ArrowDown aria-hidden size={18} /></button>
     </div>}

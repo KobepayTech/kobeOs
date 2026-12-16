@@ -33,6 +33,24 @@ test('old shop link browses a public snapshot without ordering during API outage
   await expect(page.locator('img[src^="data:image/png"]')).toHaveCount(1);
   await page.getByRole('button', { name: 'Next product' }).click();
   await expect.poll(() => page.getByRole('region', { name: 'Swipe to discover products' }).evaluate(el => el.scrollTop)).toBeGreaterThan(800);
+
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Saved product grid' })).toBeVisible();
+  await expect(page).toHaveURL(/view=grid/);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Product or category' }).fill('Second');
+  await page.getByRole('button', { name: 'Show 1 results' }).click();
+  await expect(page.getByRole('heading', { name: 'Published fixture jersey' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Second published jersey/ }).click();
+  const details = page.getByRole('dialog');
+  await expect(details.getByRole('heading', { name: 'Second published jersey' })).toBeVisible();
+  await expect(details.getByText('Last published price')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Swipe to discover products' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Second published jersey' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search (1 results)' }).click();
+  await expect(page.getByRole('heading', { name: 'Published fixture jersey' })).toBeVisible();
   expect(writes).toEqual([]);
   resolverHealthy = true;
   await page.reload();
