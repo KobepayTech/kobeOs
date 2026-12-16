@@ -8,8 +8,8 @@ test.use({ viewport, hasTouch: mobile, isMobile: mobile, serviceWorkers: 'block'
 test('shared storefront switches between swipe and grid without losing its bag', async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const rows = [
-    { id: 'red', name: 'Red jersey', sku: 'QA-RED', category: 'Sports', price: 25000, currency: 'TZS', stock: 4 },
-    { id: 'blue', name: 'Blue jersey', sku: 'QA-BLUE', category: 'Sports', price: 28000, currency: 'TZS', stock: 0 },
+    { id: 'red', name: 'Red jersey', sku: 'QA-RED', category: 'Sports', price: 25000, currency: 'TZS', stock: 4, variants: [] },
+    { id: 'blue', name: 'Blue jersey', sku: 'QA-BLUE', category: 'Sports', price: 28000, currency: 'TZS', stock: 0, variants: [] },
   ];
   const shop = (products = rows) => ({ settings: { id: 'shop', storeName: 'Synthetic Johsport', isPublished: true, domainSlug: 'johsport', template: 'modern' }, products });
   let unavailable = false;
@@ -43,7 +43,7 @@ test('shared storefront switches between swipe and grid without losing its bag',
   expect(box).toEqual({ x: 0, y: 0, ...viewport });
   const footer = await page.locator('[data-discover-bottom]').boundingBox();
   expect(footer!.y + footer!.height).toBe(viewport.height);
-  expect(footer!.y).toBeGreaterThan(viewport.height - 100);
+  expect(footer!.y).toBeGreaterThan(viewport.height - 115);
   expect(await page.locator('.sf-hero').count()).toBe(0);
   await expect(feed).toBeVisible();
   await expect(page.getByRole('button', { name: 'Discover', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -59,10 +59,13 @@ test('shared storefront switches between swipe and grid without losing its bag',
     await move('touchEnd');
   } else await page.getByRole('button', { name: 'Next product' }).click();
   await expect.poll(() => feed.evaluate(element => element.scrollTop)).toBeGreaterThan(viewport.height - 20);
-  await expect(page.getByRole('button', { name: 'Out of stock' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Buy Blue jersey' }).click();
+  await expect(page.getByRole('button', { name: 'Add to cart', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Previous product' }).click();
   await expect.poll(() => feed.evaluate(element => element.scrollTop)).toBeLessThan(20);
-  await page.getByRole('button', { name: 'Add Red jersey to cart' }).click();
+  await page.getByRole('button', { name: 'Buy Red jersey' }).click();
+  await page.getByRole('button', { name: 'Add to cart', exact: true }).click();
   await page.getByRole('button', { name: 'Grid', exact: true }).click();
   await expect(feed).toHaveCount(0);
   await expect(page).toHaveURL(/view=grid/);

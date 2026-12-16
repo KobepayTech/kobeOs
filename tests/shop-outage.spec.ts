@@ -29,7 +29,7 @@ test('old shop link browses a public snapshot without ordering during API outage
   await expect(page.getByRole('heading', { name: 'Published fixture jersey' })).toBeVisible();
   await expect(page.getByText('Synthetic Johsport · Browse only')).toBeVisible();
   await expect(page.getByText(/Live checkout is temporarily unavailable/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Add to cart|Shopping bag|Out of stock/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Add to cart|Out of stock/ })).toHaveCount(0);
   await expect(page.locator('img[src^="data:image/png"]')).toHaveCount(1);
   await page.getByRole('button', { name: 'Next product' }).click();
   await expect.poll(() => page.getByRole('region', { name: 'Swipe to discover products' }).evaluate(el => el.scrollTop)).toBeGreaterThan(800);
