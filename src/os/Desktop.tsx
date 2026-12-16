@@ -33,6 +33,8 @@ import {
 import { useOSStore } from './store';
 import { API_BASE } from '@/lib/api';
 import { listAppEntitlements } from '@/lib/appMarketplace';
+import { wallpapers } from './theme';
+import { useTheme } from './useTheme';
 import { ContextMenu } from './ContextMenu';
 import { WindowManager } from './WindowManager';
 import { Taskbar } from './Taskbar';
@@ -276,6 +278,7 @@ const appShortcuts = [
 /*  Desktop component                                                  */
 /* ------------------------------------------------------------------ */
 export function Desktop({ ownerId, displayName, onSetupNavigate }: { ownerId?: string; displayName?: string; onSetupNavigate?: (href: string) => void } = {}) {
+  useTheme();
   const t = useKobeCopy();
   const {
     launchApp,
@@ -287,6 +290,9 @@ export function Desktop({ ownerId, displayName, onSetupNavigate }: { ownerId?: s
     isAppInstalled,
   } = useOSStore();
 
+  const [refreshRevision, refreshDesktop] = useState(0);
+  const updateSettings = useOSStore(state => state.updateSettings);
+
   // Register the full catalogue, then restore only the apps this account has
   // installed. Trials and paid periods are authoritative on Kobe Cloud.
   useEffect(() => {
@@ -296,7 +302,7 @@ export function Desktop({ ownerId, displayName, onSetupNavigate }: { ownerId?: s
       if (active) setAppEntitlements(records);
     });
     return () => { active = false; };
-  }, [ownerId, setApps, setAppEntitlements]);
+  }, [ownerId, refreshRevision, setApps, setAppEntitlements]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -347,30 +353,27 @@ export function Desktop({ ownerId, displayName, onSetupNavigate }: { ownerId?: s
 
   const handleBgRightClick = useCallback(
     (e: React.MouseEvent) => {
+      if (e.defaultPrevented || (e.target as Element).closest('button, input, textarea, a, [role="dialog"], [data-window-content]')) return;
       e.preventDefault();
       showContextMenu(e.clientX, e.clientY, [
         {
           id: 'refresh',
-          label: 'Refresh',
+          label: t('Refresh', 'Onyesha upya'),
           icon: 'RefreshCw',
-          action: () => window.location.reload(),
+          action: () => refreshDesktop(previous => previous + 1),
         },
         {
-          id: 'sep1',
-          label: '',
-          action: () => {},
-          separator: true,
-        },
-        {
-          id: 'display',
-          label: 'Display Settings',
-          icon: 'Monitor',
-          action: () => launchApp('settings'),
+          id: 'background',
+          label: t('Change Background', 'Badilisha mandharinyuma'),
+          icon: 'Image',
+          action: () => setBackgroundPickerOpen(true),
         },
       ]);
     },
-    [showContextMenu, launchApp]
+    [showContextMenu, t]
   );
+
+  const [backgroundPickerOpen, setBackgroundPickerOpen] = useState(false);
 
   const availableShortcuts = appShortcuts.filter((app) =>
     isAppInstalled(app.appId)
@@ -389,6 +392,28 @@ export function Desktop({ ownerId, displayName, onSetupNavigate }: { ownerId?: s
       onContextMenu={handleBgRightClick}
     >
       <BokehBackground />
+      {backgroundPickerOpen && (
+        <dialog ref={element => { if (element && !element.open) element.showModal(); }}
+          aria-labelledby="wallpaper-title" onClose={() => setBackgroundPickerOpen(false)}
+          className="w-[min(90vw,28rem)] rounded-3xl border border-white/15 bg-slate-900 p-6 text-white shadow-2xl backdrop:bg-black/45">
+          <h2 id="wallpaper-title" className="text-lg font-semibold">{t('Change Background', 'Badilisha mandharinyuma')}</h2>
+          <p className="mt-1 text-sm text-slate-300">{t('Choose a wallpaper for this device.', 'Chagua mandharinyuma ya kifaa hiki.')}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {wallpapers.map(wallpaper => (
+              <button type="button" key={wallpaper.name} onClick={() => {
+                updateSettings({ wallpaper: wallpaper.value });
+                setBackgroundPickerOpen(false);
+              }} className="overflow-hidden rounded-xl border border-white/20 bg-white/5 text-sm hover:border-white/70">
+                <span aria-hidden className="block h-14" style={{ background: wallpaper.value }} />
+                <span className="block px-1 py-2">{wallpaper.name}</span>
+              </button>
+            ))}
+          </div>
+          <form method="dialog" className="mt-4 flex justify-end">
+            <button className="rounded-lg px-3 py-1.5 text-sm hover:bg-white/10">{t('Cancel', 'Ghairi')}</button>
+          </form>
+        </dialog>
+      )}
 
       {/* OTA update banner — appears when the backend reports a new build hash */}
       <UpdateBanner />

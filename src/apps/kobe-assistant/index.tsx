@@ -1,3 +1,4 @@
+import { KobeFace } from '@/os/KobeFace';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, apiArray, apiObject, apiSse, ApiError } from '@/lib/api';
 import ConversationHistory from './ConversationHistory';
@@ -759,7 +760,7 @@ export default function KobeAssistant({
       <div className="flex min-w-0 flex-1 flex-col">
       <div className="shrink-0 px-4 py-3 border-b border-white/[0.06] flex items-center gap-2">
         <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 grid place-items-center"><Sparkles className="w-4 h-4" /></div>
-        <div className="flex-1"><div className="text-sm font-semibold">Ask Kobe</div><div className="text-[10px] text-white/40">{contextLabel ? `Working in ${contextLabel} · local AI` : 'Chat with your business · runs on your local AI'}</div></div>
+        <div className="flex-1"><div className="text-sm font-semibold">Kobe AI</div><div className="text-[10px] text-white/40">{contextLabel ? `Working in ${contextLabel} · local AI` : 'Chat with your business · runs on your local AI'}</div></div>
         <button
           type="button"
           onClick={() => setShowHistory((visible) => !visible)}
@@ -892,7 +893,12 @@ export default function KobeAssistant({
         ))}
         {!messages.some((m) => m.role === 'user') && !busy && (
           <div className="space-y-2 pt-1">
-            <p className="text-xs text-white/40 mb-1">Try asking:</p>
+            <div className="pb-3 text-center">
+              <div className="mx-auto h-20 w-20"><KobeFace /></div>
+              <h2 className="mt-1 text-base font-semibold">Ask Kobe AI</h2>
+              <p className="mt-1 text-xs text-white/65">Ask a question about your business or try an example below.</p>
+            </div>
+            <p className="text-xs font-medium text-white/65">Try an example</p>
             {suggestions.map((s) => (
               <button key={s} onClick={() => send(s)} className="block w-full text-left text-sm px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.06] hover:border-indigo-500/40 hover:bg-white/[0.06] transition-colors">{s}</button>
             ))}
