@@ -1,4 +1,5 @@
 import { BusinessBriefingService } from '../business-foundations/business-briefing.service';
+import { socialReply } from './assistant-conversation';
 import { PropertyInsightsService } from '../property/property-insights.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -1088,6 +1089,12 @@ export class KobeAgentService {
     const activity = (stage: AgentActivity['stage'], label: string, detail?: string) =>
       onActivity?.({ stage, label, detail });
 
+    const social = socialReply(message);
+    if (social) {
+      onToken?.(social);
+      return { reply: social, citations: [], needsVerification: false, pendingAction: null };
+    }
+
     activity('understanding', 'Understanding your request…');
     await this.learnCorrection(ownerId, message, history);
     const deterministic = await this.deterministicReply(ownerId, message);
@@ -1145,6 +1152,8 @@ export class KobeAgentService {
 
     const baseSystem = `${persona}
 Answer in the user's language. Be concise but useful. Use remembered business facts when relevant. Never claim a business action succeeded unless a confirmed tool result says so.
+Be approachable and direct. Answer the request first, then offer a practical next step when useful. Use recent turns to resolve follow-ups like "the second one" or "hiyo ya pili"; do not restart the conversation. If context leaves several plausible meanings and choosing matters, ask one specific question and give useful options. If you can make safe progress without clarification, do so and state important assumptions.
+Treat greetings and thanks as conversation, not business requests. If a message includes both a courtesy and a real request, acknowledge it briefly if natural and address the request. Distinguish suggestions, plans and verified execution.
 For analysis, explain the important reason and the next action; do not expose hidden chain-of-thought.
 ${memoryBlock}${knowledgeBlock}${graphBlock}${screenBlock}${packBlock}`;
 
