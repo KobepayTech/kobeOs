@@ -115,7 +115,7 @@ export default function RetailWorkspace({ slug, basePath, admin = false }: { slu
           {isOwner && <section className="rounded-xl bg-indigo-950 p-5 text-white sm:p-7">
             <h2 className="text-xl font-bold">From photo to sale</h2>
             <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-              {[['Upload & answer questions', 'upload'], ['Review products & prices', 'catalog'], ['Manage storefront', 'channels'], ['Track orders', 'orders']].map(([label, route]) =>
+              {[['Upload product photos', 'upload'], ['Review products & prices', 'catalog'], ['Manage storefront', 'channels'], ['Track orders', 'orders']].map(([label, route]) =>
                 <a className="flex items-center justify-between gap-2 rounded-lg border border-white/20 bg-white/10 p-3 text-sm font-semibold" key={route} href={panelHref(route)}>{label}<ArrowUpRight className="h-4 w-4 shrink-0" /></a>)}
             </div>
           </section>}
@@ -140,7 +140,7 @@ export default function RetailWorkspace({ slug, basePath, admin = false }: { slu
       case 'agents': return <Agents />;
       case 'channels': return <div className="space-y-4">
         <div className={`${tile} flex flex-wrap gap-3`}>
-          {storeUrl && <a className={action} href={`${storeUrl}?view=feed`}>Open Discover <ArrowUpRight size={16} /></a>}
+          <a className={action} href={panelHref('upload')}>Manage product photos <ArrowUpRight size={16} /></a>
           {storeUrl && <a className="inline-flex items-center gap-1 px-2 text-sm font-semibold text-indigo-700" href={storeUrl}>Open product grid <ArrowUpRight size={16} /></a>}
           {overview.slug && <a className="inline-flex items-center gap-1 px-2 text-sm font-semibold text-indigo-700" href={`/m/${encodeURIComponent(overview.slug)}`}>Open mobile modules <ArrowUpRight size={16} /></a>}
         </div>
