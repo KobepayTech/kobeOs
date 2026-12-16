@@ -23,6 +23,12 @@ describe('Property intelligence on migrated schema', () => {
     const t=await post('property/tenants',{unitId,name:'Test Tenant',phone:'0712345678'});expect(t.status).toBe(201);tenantId=t.body.id;
     const l=await post('property/leases',{unitId,tenantId,startDate:'2026-01-01',endDate:'2027-01-01',monthlyRent:100000,billingMonths:12,deposit:200000});expect(l.status).toBe(201);leaseId=l.body.id;
   });
+  it('does not expose the cloud portfolio to anonymous or unrelated accounts', async () => {
+    const portfolio = () => request(http).get('/api/property/properties');
+    await portfolio().expect(401);
+    expect((await portfolio().set({Authorization:`Bearer ${other}`}).expect(200)).body).toEqual([]);
+    expect((await portfolio().set(auth()).expect(200)).body).toEqual([expect.objectContaining({id: propertyId, ownerId})]);
+  });
   it('requires approval, scopes owners and persists floor/corridor edits',async()=>{
     const payload={unitId,floor:'1',corridor:'East',corridorSide:'left',position:2};
     expect((await action('layout',payload,randomUUID(),false)).status).toBe(400);
