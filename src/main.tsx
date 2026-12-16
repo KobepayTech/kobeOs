@@ -344,15 +344,7 @@ if (pathname === '/kobetech-admin' || pathname === '/kobetech-admin/') {
   // Public branded cargo landing: /cg/{slug}
   import('./public/CargoSite').then(({ default: CargoSite }) => mount(<CargoSite slug={cargoSiteSlug} />));
 } else if (subProperty) {
-  // Property management app, standalone via property.kobeapptz.com (#9)
-  Promise.all([
-    import('./apps/property/PropEasy'),
-    import('./components/KobeWebAppAssistant'),
-  ]).then(([{ default: PropEasy }, { default: KobeWebAppAssistant }]) =>
-    mount(<>
-      <div className="h-screen w-screen overflow-hidden"><PropEasy /></div>
-      <KobeWebAppAssistant appId="property" contextLabel="Kobe Properties" />
-    </>));
+  import('./public/PropertyOwnerPortal').then(({ default: PropertyOwnerPortal }) => mount(<PropertyOwnerPortal />));
 } else if (publicCommerceSlug) {
   // Wildcard subdomains can represent either a merchant storefront or an
   // auto-generated commercial-property marketplace. Resolve the slug against
