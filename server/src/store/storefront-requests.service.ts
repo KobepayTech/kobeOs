@@ -10,7 +10,15 @@ export interface StorefrontRequestInput {
   requestId: string;
   customerName: string;
   customerPhone: string;
-  lines: Array<{ productId: string; quantity: number }>;
+  fulfillmentMethod?: 'PICKUP' | 'DELIVERY';
+  deliveryAddress?: string;
+  lines: Array<{ productId: string; variantId?: string; quantity: number }>;
+}
+type RequestState = 'PENDING_SHOP_CONFIRMATION' | 'SHOP_CONFIRMED';
+function publicReceipt(row: CloudOutboxRecord) {
+  const data = JSON.parse(row.payload);
+  const status: RequestState = data.status === 'SHOP_CONFIRMED' ? 'SHOP_CONFIRMED' : 'PENDING_SHOP_CONFIRMATION';
+  return { reference: row.id, status, paymentTaken: false, stockReserved: false };
 }
 @Injectable()
 export class StorefrontRequestsService {
@@ -31,24 +39,57 @@ export class StorefrontRequestsService {
     if (!customerName || !/^\+?[0-9 ()-]{7,24}$/.test(customerPhone) || customerPhone.replace(/\D/g, '').length < 7) {
       throw new BadRequestException('Enter a name and reachable phone number.');
     }
-    const lines = [...input.lines].sort((a,b) => a.productId.localeCompare(b.productId));
-    if (new Set(lines.map(line => line.productId)).size !== lines.length) throw new BadRequestException('Combine duplicate items before submitting.');
-    const details = { customerName, customerPhone, lines: lines.map(({productId,quantity}) => ({productId,quantity})) };
+    const fulfillmentMethod = input.fulfillmentMethod ?? 'PICKUP';
+    const deliveryAddress = fulfillmentMethod === 'DELIVERY' ? input.deliveryAddress?.trim() : undefined;
+    if (fulfillmentMethod === 'DELIVERY' && !deliveryAddress) throw new BadRequestException('Enter a delivery address.');
+    const lineKey = (line: StorefrontRequestInput['lines'][number]) => `${line.productId}:${line.variantId ?? ''}`;
+    const lines = [...input.lines].sort((a,b) => lineKey(a).localeCompare(lineKey(b)));
+    if (new Set(lines.map(lineKey)).size !== lines.length) throw new BadRequestException('Combine duplicate items before submitting.');
+    const details = { customerName, customerPhone, fulfillmentMethod, deliveryAddress, lines: lines.map(({productId,variantId,quantity}) => ({productId,variantId,quantity})) };
     const where = { ownerId: shop.ownerId, kind: REQUEST_KIND, originId: input.requestId };
     const receipt = (row: CloudOutboxRecord) => {
       const saved = JSON.parse(row.payload);
       if (JSON.stringify(saved.details) !== JSON.stringify(details)) throw new ConflictException('This request ID already belongs to a different basket.');
-      return { reference: row.id, status: 'PENDING_SHOP_CONFIRMATION', paymentTaken: false, stockReserved: false };
+      return publicReceipt(row);
     };
     const existing = await this.outbox.findOneBy(where);
     if (existing) return receipt(existing);
     const products = await this.products.findBy({ ownerId: shop.ownerId, id: In(lines.map(line => line.productId)), active: true });
-    if (products.length !== lines.length) throw new BadRequestException('Some items are not in this shop’s online catalogue.');
-    const titles = products.map(product => ({id:product.id,name:product.name}));
+    const catalogue = new Map(products.map(product => [product.id, product]));
+    const titles = lines.map(line => {
+      const product = catalogue.get(line.productId);
+      if (!product) throw new BadRequestException('Some items are not in this shop’s online catalogue.');
+      const variants = product.variants ?? [];
+      const variant = line.variantId ? variants.find(option => option.id === line.variantId) : null;
+      if ((line.variantId && !variant) || (!line.variantId && variants.length)) {
+        throw new BadRequestException('Choose a valid variation for each item.');
+      }
+      return { id:product.id, variantId:line.variantId, name:variant ? `${product.name} · ${variant.name}` : product.name };
+    });
     await this.outbox.createQueryBuilder().insert().values({
       ...where, payload: JSON.stringify({ details, titles }),
     }).orIgnore().execute();
     return receipt(await this.outbox.findOneByOrFail(where));
+  }
+
+  async status(reference: string) {
+    const row = await this.outbox.findOneBy({ id: reference, kind: REQUEST_KIND });
+    if (!row) throw new NotFoundException('Request not found.');
+    return publicReceipt(row);
+  }
+
+  async confirm(ownerId: string, reference: string) {
+    return this.outbox.manager.transaction(async tx => {
+      const repo = tx.getRepository(CloudOutboxRecord);
+      const row = await repo.findOne({ where: { id: reference, ownerId, kind: REQUEST_KIND }, lock: { mode: 'pessimistic_write' } });
+      if (!row) throw new NotFoundException('Request not found.');
+      const data = JSON.parse(row.payload);
+      if (data.status !== 'SHOP_CONFIRMED') {
+        row.payload = JSON.stringify({ ...data, status: 'SHOP_CONFIRMED', confirmedAt: new Date().toISOString() });
+        await repo.save(row);
+      }
+      return publicReceipt(row);
+    });
   }
 
   async inbox(ownerId: string) {
@@ -57,7 +98,7 @@ export class StorefrontRequestsService {
     });
     return records.map(row => {
       const { details, titles } = JSON.parse(row.payload);
-      return { reference: row.id, createdAt: row.createdAt, status: 'PENDING_SHOP_CONFIRMATION', ...details, titles };
+      return { ...publicReceipt(row), createdAt: row.createdAt, ...details, titles };
     });
   }
 }
