@@ -354,7 +354,7 @@ export const useOSStore = create<OSStore>()(
         set({ notifications: [] });
       },
       get unreadCount() {
-        return get().notifications.filter((n) => !n.read).length;
+        return get()?.notifications.filter((n) => !n.read).length ?? 0;
       },
 
       updateSettings: (partial) => {
