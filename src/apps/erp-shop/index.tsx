@@ -1074,7 +1074,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
           ) : (
             <>
               <section id="store-product-grid" className="scroll-mt-4 px-3 pb-6 sm:px-5">
-                {data?.publicStore && <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>}
+                {!!data?.publicStore && <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>}
                 {filteredProducts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                     <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
