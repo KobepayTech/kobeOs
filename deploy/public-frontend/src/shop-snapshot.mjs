@@ -13,6 +13,19 @@ const response = (body, status) => Response.json(body, { status, headers: { 'Cac
 export function snapshotEnabled(env, slug) {
   return !!env.PUBLIC_SHOP_SNAPSHOTS && String(env.PUBLIC_SHOP_SNAPSHOT_SLUGS || '').split(',').some(allowed => allowed.trim() === slug);
 }
+// The production API worker's legacy fallback uses the Request hostname to
+// select the DNS-backed origin. The storefront hostname is static-only;
+// approved Johsport snapshot reads must carry the canonical API hostname.
+export function publicSnapshotRequest(env, slug, path, timeout) {
+  const url = new URL(path);
+  if (slug === 'johsport' && snapshotEnabled(env, slug)) {
+    url.protocol = 'https:';
+    url.host = 'api.kobeapptz.com';
+    url.port = '';
+  }
+  return new Request(url, { method: 'GET', headers: { accept: '*/*' }, redirect: 'manual',
+    signal: AbortSignal.timeout(timeout) });
+}
 const text = (value, length) => typeof value === 'string' ? value.trim().slice(0, length) : '';
 export function projectPublicShop(slug, payload, now = Date.now()) {
   if (payload?.settings?.isPublished !== true || payload.settings.domainSlug !== slug ||
@@ -31,10 +44,10 @@ export function projectPublicShop(slug, payload, now = Date.now()) {
   return { slug, name: text(payload.settings.storeName, 120), publishedAt: now, products };
 }
 
-async function copyPublicPhoto(env, path, base) {
+async function copyPublicPhoto(env, slug, path, base) {
   if (!mediaPath.test(path || '')) return undefined;
   try {
-    const image = await env.API.fetch(new Request(new URL(path, base), { redirect: 'manual', signal: AbortSignal.timeout(2500) }));
+    const image = await env.API.fetch(publicSnapshotRequest(env, slug, new URL(path, base), 2500));
     if (!image.ok) return undefined;
     const type = image.headers.get('Content-Type')?.split(';')[0]?.trim();
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) return undefined;
@@ -97,7 +110,7 @@ export async function refreshSnapshot(env, slug, requestUrl, originResponse, now
     .filter(row => mediaPath.test(row?.imageUrl || '')).map(row => [row.id, row.imageUrl]));
   // One KV write per refresh, including bounded independently readable photos.
   await Promise.all(snapshot.products.filter(product => publicPaths.has(product.id)).slice(0, 12).map(async product => {
-    const imageUrl = await copyPublicPhoto(env, publicPaths.get(product.id), requestUrl);
+    const imageUrl = await copyPublicPhoto(env, slug, publicPaths.get(product.id), requestUrl);
     if (imageUrl) product.imageUrl = imageUrl;
   }));
   await store.put(key, JSON.stringify(snapshot), { expirationTtl: ttl });
@@ -110,7 +123,7 @@ export async function readOutageSnapshot(env, slug, requestUrl, now = Date.now()
   const key = keyFor(slug);
   const probe = new URL(`/api/store/${slug}?limit=100`, requestUrl);
   let live;
-  try { live = await env.API.fetch(new Request(probe, { redirect: 'manual', signal: AbortSignal.timeout(3500) })); }
+  try { live = await env.API.fetch(publicSnapshotRequest(env, slug, probe, 3500)); }
   catch { /* A transport outage is also eligible. */ }
   if (live?.status === 404 || live?.status === 410) { await store.delete(key); return missing(); }
   if (live && !unavailable.has(live.status)) return missing();

@@ -76,3 +76,50 @@ test('provisioning job writes only for explicit Johsport dispatch and reuses the
   assert.equal((await configureSnapshots(config(), { ...env, SNAPSHOT_SLUGS: 'disabled' }, cloud)).kv_namespaces, undefined);
   assert.equal(writes, 1);
 });
+
+test('only opted-in Johsport public seed, photo and outage probe reach the canonical host', async () => {
+  const calls = [];
+  const tasks = [];
+  const store = new Map();
+  let down = false;
+  const env = {
+    PUBLIC_SHOP_SNAPSHOT_SLUGS: 'johsport,other',
+    PUBLIC_SHOP_SNAPSHOTS: {
+      async get(k) { return store.get(k); },
+      async put(k, v) { store.set(k, JSON.parse(v)); },
+      async delete(k) { store.delete(k); },
+    },
+    API: { async fetch(req) {
+      const url = new URL(req.url);
+      calls.push({ host: url.host, path: url.pathname, query: url.search, method: req.method, auth: req.headers.get('Authorization') });
+      if (down || url.host !== 'api.kobeapptz.com') return new Response(null, { status: 503 });
+      if (url.pathname.startsWith('/api/media-public/')) return new Response(null, { status: 404 });
+      return Response.json({ settings: { domainSlug: 'johsport', storeName: 'Johsport', isPublished: true }, products: [
+        { id: 'red', name: 'Red jersey', currency: 'TZS', price: 100, imageUrl: '/api/media-public/testPhotoToken123' },
+      ] });
+    } },
+  };
+  const ctx = { waitUntil(p) { tasks.push(p); } };
+  const call = (path, method = 'GET') => handleRequest(new Request('https://johsport.kobeapptz.com' + path, {
+    method, headers: { Authorization: 'synthetic-do-not-forward' },
+  }), env, fetch, ctx);
+  assert.equal((await call('/api/store/johsport?page=1&limit=100&unexpected=one')).status, 200);
+  await Promise.all(tasks);
+  assert.deepEqual(calls.slice(0, 2), [
+    { host: 'api.kobeapptz.com', path: '/api/store/johsport', query: '?page=1&limit=100', method: 'GET', auth: null },
+    { host: 'api.kobeapptz.com', path: '/api/media-public/testPhotoToken123', query: '', method: 'GET', auth: null },
+  ]);
+  down = true;
+  assert.equal((await call('/api/public-shop-snapshot/johsport')).status, 200);
+  assert.equal(calls.at(-1).host, 'api.kobeapptz.com');
+  assert.equal((await call('/api/store/johsport/orders', 'POST')).status, 503);
+  assert.equal(calls.at(-1).host, 'johsport.kobeapptz.com');
+  assert.equal(calls.at(-1).auth, 'synthetic-do-not-forward');
+  await call('/api/store/other?limit=100');
+  assert.equal(calls.at(-1).host, 'johsport.kobeapptz.com');
+  await call('/api/store/johsport?page=2&limit=100');
+  assert.equal(calls.at(-1).host, 'johsport.kobeapptz.com');
+  env.PUBLIC_SHOP_SNAPSHOT_SLUGS = '';
+  await call('/api/store/johsport?limit=100');
+  assert.equal(calls.at(-1).host, 'johsport.kobeapptz.com');
+});

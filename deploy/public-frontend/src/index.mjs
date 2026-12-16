@@ -1,4 +1,4 @@
-import { readOutageSnapshot, refreshSnapshot, shopRoute, snapshotEnabled, snapshotRoute } from './shop-snapshot.mjs';
+import { publicSnapshotRequest, readOutageSnapshot, refreshSnapshot, shopRoute, snapshotEnabled, snapshotRoute } from './shop-snapshot.mjs';
 const SYSTEM_HOSTS = new Set(['api', 'app', 'www', 'lala', 'jumla', 'admin', 'desktop', 'staff', 'kobeos', 'tuma', 'mzigo', 'me', 'track', 'posys', 'cargo', 'cargotz', 'property', 'estate', 'pay', 'contract']);
 
 export async function handleRequest(request, env, originFetch = fetch, ctx) {
@@ -33,8 +33,11 @@ export async function handleRequest(request, env, originFetch = fetch, ctx) {
   // the old tunnel DNS or depending on the Windows machine.
   if (url.hostname === `api.${domain}` || /^\/(?:api|socket\.io)(?:\/|$)/.test(url.pathname)) {
     try {
-      const upstream = await env.API.fetch(request);
       const shop = request.method === 'GET' && shopRoute.exec(url.pathname);
+      const seedJohsport = shop?.[1] === 'johsport' && snapshotEnabled(env, 'johsport') &&
+        url.searchParams.get('limit') === '100' && [null, '1'].includes(url.searchParams.get('page'));
+      const seedURL = new URL('/api/store/johsport?page=1&limit=100', url);
+      const upstream = await env.API.fetch(seedJohsport ? publicSnapshotRequest(env, 'johsport', seedURL, 12000) : request);
       if (shop && ctx && snapshotEnabled(env, shop[1])) {
         ctx.waitUntil(refreshSnapshot(env, shop[1], url, upstream.clone()).catch(() => {}));
       }
