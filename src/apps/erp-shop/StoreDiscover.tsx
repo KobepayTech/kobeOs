@@ -16,22 +16,23 @@ export function ShopModePicker({ mode, onChange }: { mode: ShopMode; onChange: (
 
 type FeedProduct = { id: string; name: string; category?: string; price: number; currency: string; stock: number; imageUrl?: string | null };
 
-export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd }: {
-  products: T[]; onOpen: (product: T) => void; onAdd: (product: T) => void;
+export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, footer, emptyText, live }: {
+  products: T[]; onOpen: (product: T) => void; onAdd: (product: T) => void; footer: React.ReactNode; emptyText: string; live?: React.ReactNode;
 }) {
   const feed = useRef<HTMLDivElement>(null);
   const step = (direction: number) => feed.current?.scrollBy({ top: direction * feed.current.clientHeight });
-  return <div className="relative mx-auto max-w-xl">
+  return <div className="fixed inset-x-0 top-0 z-30 h-dvh overflow-hidden bg-slate-950">
     <div ref={feed} tabIndex={0} role="region" aria-label="Swipe to discover products"
       onKeyDown={e => { if (e.target !== e.currentTarget || !['ArrowDown', 'ArrowUp'].includes(e.key)) return; e.preventDefault(); step(e.key === 'ArrowDown' ? 1 : -1); }}
-      className="h-[78dvh] min-h-80 snap-y snap-mandatory overflow-y-auto overscroll-y-contain rounded-3xl bg-slate-950 text-white outline-offset-2 focus-visible:outline focus-visible:outline-sky-400">
+      className="h-full snap-y snap-mandatory overflow-y-auto overscroll-y-contain bg-slate-950 text-white [scrollbar-width:none] focus-visible:outline focus-visible:outline-sky-400">
+      {products.length === 0 && <p className="grid h-full place-items-center text-slate-300">{emptyText}</p>}
       {products.map((product, index) => <article key={product.id} aria-label={product.name}
         className="relative isolate flex h-full snap-start snap-always items-end overflow-hidden">
         {product.imageUrl
-          ? <img src={assetUrl(product.imageUrl)} alt="" loading={index < 2 ? 'eager' : 'lazy'} className="absolute inset-0 -z-20 h-full w-full object-cover" />
+          ? <img src={assetUrl(product.imageUrl)} alt="" loading={index < 2 ? 'eager' : 'lazy'} className="absolute inset-0 -z-20 h-full w-full object-contain" />
           : <div className="absolute inset-0 -z-20 grid place-content-center gap-2 bg-slate-900 text-center text-slate-400"><ImageOff aria-hidden className="mx-auto" />No photo yet</div>}
-        <div className="absolute inset-x-0 bottom-0 -z-10 h-3/5 bg-gradient-to-t from-black via-black/80 to-transparent" />
-        <div className="w-full p-5 pr-16 sm:p-8 sm:pr-20">
+        <div className="absolute inset-x-0 bottom-0 -z-10 h-1/2 bg-gradient-to-t from-black via-black/80 to-transparent" />
+        <div className="mx-auto w-full max-w-5xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pr-14 sm:px-12 sm:pr-20">
           <p className="text-xs font-semibold text-white/80">{index + 1} / {products.length}{product.category ? ` · ${product.category}` : ''}</p>
           <h2 className="mt-2 text-2xl font-black sm:text-3xl">{product.name}</h2>
           <p className="mt-2 font-semibold">{product.currency || 'TZS'} {Number(product.price).toLocaleString('en-TZ', { maximumFractionDigits: 2 })}</p>
@@ -46,9 +47,15 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd }
         </div>
       </article>)}
     </div>
-    {products.length > 1 && <div className="absolute bottom-6 right-3 flex flex-col gap-2">
+    {products.length > 1 && <div className="absolute bottom-[calc(6rem+env(safe-area-inset-bottom))] right-2 flex flex-col gap-2 sm:right-5">
       <button type="button" aria-label="Previous product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(-1)}><ArrowUp aria-hidden size={18} /></button>
       <button type="button" aria-label="Next product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(1)}><ArrowDown aria-hidden size={18} /></button>
     </div>}
+    <div className="pointer-events-none absolute inset-x-2 bottom-[calc(4.65rem+env(safe-area-inset-bottom))] mx-auto max-w-xl [&>*]:pointer-events-auto">
+      {live}
+    </div>
+    <div data-discover-bottom className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-2 bg-slate-950/90 px-3 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] text-white backdrop-blur">
+      {footer}
+    </div>
   </div>;
 }

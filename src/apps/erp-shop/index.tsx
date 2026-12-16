@@ -374,8 +374,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     '';
 
   const [mode, setMode] = useState<ShopMode>(() => {
-    const query = new URLSearchParams(window.location.search);
-    return data?.publicStore || query.has('view') ? readShopMode(window.location.search) : 'grid';
+    return data?.publicStore ? readShopMode(window.location.search) : 'grid';
   });
   const chooseMode = (next: ShopMode) => {
     setMode(next);
@@ -931,8 +930,29 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
       : 'grid-cols-2 md:grid-cols-3';
 
+  const fullscreenFeed = !!data?.publicStore && mode === 'feed' && view === 'home';
   return (
     <div className="h-full overflow-auto">
+      {fullscreenFeed ? (
+        <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
+          emptyText={searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}
+          onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart}
+          live={<>
+            {liveReservation && <p role="status" className="mb-1 rounded-lg bg-fuchsia-950 px-3 py-2 text-sm font-semibold text-white">
+              {liveReservation.platform.toUpperCase()} LIVE reservation added to your cart · {liveReservation.reservationCode}
+            </p>}
+            {liveReservationError && <p role="alert" className="mb-1 rounded-lg bg-amber-900 px-3 py-2 text-xs font-semibold text-white">{liveReservationError}</p>}
+            <LiveShoppingBanner compact slug={slug} onReserve={reserveFromLiveBanner} />
+          </>}
+          footer={<>
+            <ShopModePicker mode={mode} onChange={chooseMode} />
+            <button type="button" aria-label={`Shopping bag, ${cartCount} items`}
+              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/35 px-4 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-sky-300"
+              onClick={() => setIsCartOpen(true)}>
+              <ShoppingBag aria-hidden size={17} /> Bag{cartCount ? ` · ${cartCount}` : ''}
+            </button>
+          </>} />
+      ) : <>
       {liveReservation && (
         <div className="bg-gradient-to-r from-fuchsia-700 to-indigo-700 text-white">
           <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
@@ -1054,15 +1074,12 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
           ) : (
             <>
               <section id="store-product-grid" className="scroll-mt-4 px-3 pb-6 sm:px-5">
-                <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>
+                {data?.publicStore && <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>}
                 {filteredProducts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                     <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
                     <p className="text-sm font-semibold">{searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}</p>
                   </div>
-                ) : mode === 'feed' ? (
-                  <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
-                    onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart} />
                 ) : (
                   <div className={`grid gap-4 ${gridClass}`}>
                     {filteredProducts.map(product => <ShopProductCard key={product.id} product={product}
@@ -1078,6 +1095,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         </ScrollArea>
       </div>
       </ShopChrome>
+      </>}
 
       {/* Product Detail Dialog */}
       <Dialog open={!!selectedProduct} onOpenChange={(open) => { if (!open) { setSelectedProduct(null); setReviewsRequested(false); } }}>
