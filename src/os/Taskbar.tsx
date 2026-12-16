@@ -80,24 +80,24 @@ export function Taskbar() {
     [settings.showSeconds]
   );
 
-  const openWindows = windows.filter((w) => !w.isMinimized);
+  const openWindows = windows;
 
   return (
     <>
-      {/* Centered Glassmorphism Pill Taskbar */}
+      {/* Floating app island */}
       <div
-        className={`fixed ${posClass} left-1/2 -translate-x-1/2 h-14 flex items-center select-none z-[200] px-3 gap-1`}
+        className={`fixed ${posClass} left-1/2 -translate-x-1/2 h-[60px] flex items-center select-none z-[200] px-2.5 gap-1`}
         style={{
-          background: 'rgba(255,255,255,0.25)',
+          background: 'var(--os-island-surface, rgba(140,145,200,.22))',
           backdropFilter: 'blur(24px)',
           WebkitBackdropFilter: 'blur(24px)',
           borderRadius: 9999,
           border: '1px solid rgba(255,255,255,0.40)',
-          boxShadow: '0 8px 32px rgba(123,140,222,0.12)',
+          boxShadow: '0 14px 36px rgba(12,15,43,.24), inset 0 1px 0 rgba(255,255,255,.24)',
           maxWidth: '90vw',
         }}
       >
-        {/* Start Button ("Ask Genie" style) */}
+        {/* App launcher */}
         <button
           className="h-10 px-3 flex items-center gap-2 rounded-full transition-colors mr-1"
           style={{ background: startOpen ? 'rgba(123,140,222,0.20)' : 'transparent' }}
@@ -107,10 +107,12 @@ export function Taskbar() {
           onMouseLeave={(e) => {
             if (!startOpen) e.currentTarget.style.background = 'transparent';
           }}
+          aria-expanded={startOpen}
+          aria-label={t("Apps", "Programu")}
           onClick={() => setStartOpen((s) => !s)}
         >
-          <icons.Sparkles className="w-5 h-5" style={{ color: 'var(--os-accent)' }} />
-          <span className="text-xs font-medium hidden sm:inline" style={{ color: 'var(--os-text-primary)' }}>Ask Genie</span>
+          <icons.LayoutGrid className="w-5 h-5" style={{ color: 'var(--os-accent)' }} />
+          <span className="text-xs font-medium hidden sm:inline" style={{ color: 'var(--os-text-primary)' }}>{t('Apps', 'Programu')}</span>
         </button>
 
         {/* Divider */}
@@ -131,7 +133,7 @@ export function Taskbar() {
             return (
               <button
                 key={appId}
-                className="relative w-10 h-10 flex items-center justify-center rounded-full transition-colors group"
+                className="relative shrink-0 w-10 h-10 flex items-center justify-center rounded-full transition-colors group"
                 onClick={() => {
                   const existing = windows.find((w) => w.appId === appId);
                   if (existing) {
@@ -141,6 +143,7 @@ export function Taskbar() {
                   }
                 }}
                 title={app.name}
+                aria-label={app.name}
                 onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(123,140,222,0.12)')}
                 onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
               >

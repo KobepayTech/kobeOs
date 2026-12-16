@@ -103,3 +103,41 @@ test('the workspace routes to Property, subscriptions, setup and the catalogue w
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('desktop island opens Kobe AI and refreshes without losing the selected background', async ({ page, baseURL }) => {
+  const writes = await isolate(page, baseURL!);
+  await page.addInitScript(({ user, accessToken }) => {
+    localStorage.setItem('kobeos_auth_user', JSON.stringify(user));
+    localStorage.setItem('kobe_auth_token', accessToken);
+    localStorage.setItem(`kobeos_store_onboarding_deferred:${user.id}`, 'true');
+  }, fixture);
+  await page.goto('/');
+  await expect(page.getByRole('region', { name: 'Start here' })).toBeVisible();
+  await page.getByRole('button', { name: 'Kobe AI', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ask Kobe AI' })).toBeVisible();
+  await expect(page.getByRole('img', { name: /^Kobe is/ }).last()).toBeVisible();
+  await expect(page.getByText('Try an example', { exact: true })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.mouse.click(8, 120, { button: 'right' });
+  await page.getByRole('button', { name: 'Change Background' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Change Background' });
+  await expect(dialog).toBeVisible();
+  const background = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--os-wallpaper'));
+  const original = await background();
+  await dialog.getByRole('button', { name: 'Sunset', exact: true }).click();
+  const expected = await background();
+  expect(expected).not.toBe(original);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const settingsWindow = page.locator('[data-window-content]').getByText('Appearance', { exact: true });
+  await expect(settingsWindow).toBeVisible();
+  const refresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/app-marketplace/apps');
+  await page.mouse.click(8, 120, { button: 'right' });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await refresh;
+  await expect(settingsWindow).toBeVisible();
+  expect(await background()).toBe(expected);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Start here' })).toBeVisible();
+  expect(await background()).toBe(expected);
+  expect(writes).toEqual([]);
+});

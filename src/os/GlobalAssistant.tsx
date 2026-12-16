@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import KobeAssistant from '@/apps/kobe-assistant';
+import { KobeFace } from './KobeFace';
 import { useOSStore } from './store';
 
 /**
@@ -63,11 +64,11 @@ export function GlobalAssistant() {
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="fixed bottom-24 right-6 z-[9997] w-14 h-14 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-white shadow-xl grid place-items-center hover:scale-105 active:scale-95 transition-transform"
+          className="fixed bottom-24 right-4 sm:right-6 z-[9997] flex items-center gap-2 rounded-full border border-indigo-200/25 bg-slate-950/95 py-1.5 pl-2 pr-4 text-white shadow-xl hover:bg-indigo-950 focus-visible:ring-2 focus-visible:ring-indigo-300"
           title="Ask Kobe AI (Ctrl+K)"
         >
-          <Sparkles className="w-6 h-6" />
-          <span className="absolute inset-0 rounded-full ring-2 ring-indigo-400/40 animate-ping" style={{ animationDuration: '3s' }} />
+          <span aria-hidden className="block h-8 w-8"><KobeFace /></span>
+          <span className="text-sm font-semibold">Kobe AI</span>
         </button>
       )}
     </>
