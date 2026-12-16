@@ -5,6 +5,7 @@ import { ApiError, getRefreshToken, getToken } from '@/lib/api';
 import { logout } from '@/lib/auth';
 import { action, field, retailApi, tile, RetailDiscounts, RetailOrders, RetailStock, RetailTeam } from './ShopPanels';
 
+const ProductPhotos = lazy(() => import('./ProductPhotos'));
 const RetailFulfillment = lazy(() => import('./RetailFulfillment'));
 const Catalog = lazy(() => import('@/apps/erp-store'));
 const PhotoIntake = lazy(() => import('@/apps/media-inbox'));
@@ -34,7 +35,7 @@ const NAV = [
   { id: 'orders', label: 'Orders', Icon: Receipt },
   { id: 'fulfillment', label: 'Fulfillment', Icon: ChefHat, fulfillment: true },
   { id: 'discounts', label: 'Discounts', Icon: ClipboardCheck },
-  { id: 'upload', label: 'Guided photo upload', Icon: Camera, owner: true },
+  { id: 'upload', label: 'Shop admin · Product photos', Icon: Camera, owner: true },
   { id: 'catalog', label: 'Catalog', Icon: Boxes, owner: true },
   { id: 'purchasing', label: 'China purchasing', Icon: Truck, owner: true },
   { id: 'pos', label: 'Point of sale', Icon: ShoppingCart, owner: true },
@@ -44,13 +45,13 @@ const NAV = [
   { id: 'team', label: 'Team access', Icon: Users, owner: true },
 ];
 
-export default function RetailWorkspace({ slug, basePath }: { slug: string; basePath: string }) {
+export default function RetailWorkspace({ slug, basePath, admin = false }: { slug: string; basePath: string; admin?: boolean }) {
   const [signedIn, setSignedIn] = useState(() => !!(getToken() || getRefreshToken()));
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const requested = new URLSearchParams(window.location.search).get('panel') || 'overview';
-  const panelHref = (panel: string) => `${basePath}?panel=${panel}`;
+  const requested = new URLSearchParams(window.location.search).get('panel') || (admin ? 'upload' : 'overview');
+  const panelHref = (panel: string) => panel === 'upload' && overview?.slug ? `/erp/${encodeURIComponent(overview.slug)}/admin` : `${basePath}?panel=${panel}`;
 
   useEffect(() => {
     if (!signedIn) return;
@@ -114,7 +115,7 @@ export default function RetailWorkspace({ slug, basePath }: { slug: string; base
           {isOwner && <section className="rounded-xl bg-indigo-950 p-5 text-white sm:p-7">
             <h2 className="text-xl font-bold">From photo to sale</h2>
             <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-              {[['Upload & answer questions', 'upload'], ['Review products & prices', 'catalog'], ['Manage storefront', 'channels'], ['Track orders', 'orders']].map(([label, route]) =>
+              {[['Upload product photos', 'upload'], ['Review products & prices', 'catalog'], ['Manage storefront', 'channels'], ['Track orders', 'orders']].map(([label, route]) =>
                 <a className="flex items-center justify-between gap-2 rounded-lg border border-white/20 bg-white/10 p-3 text-sm font-semibold" key={route} href={panelHref(route)}>{label}<ArrowUpRight className="h-4 w-4 shrink-0" /></a>)}
             </div>
           </section>}
@@ -125,10 +126,12 @@ export default function RetailWorkspace({ slug, basePath }: { slug: string; base
       case 'fulfillment': return <RetailFulfillment key={slug} slug={slug} canPair={overview.role !== 'staff'} />;
       case 'discounts': return <RetailDiscounts slug={slug} owner={isOwner} />;
       case 'team': return overview.canManageTeam ? <RetailTeam slug={slug} /> : <div className={tile}>Set your store address in <a className="font-semibold text-indigo-700 underline" href={panelHref('channels')}>Storefront & webapps</a> to add your team.</div>;
-      case 'upload': return window.kobeOS ? <div className="h-[75dvh]"><PhotoIntake productMode /></div> : <div className={tile}>
-        <h2 className="font-bold">Upload on your shop server</h2>
-        <p className="mt-2 text-sm text-slate-600">In KobeOS on the shop computer, open ERP Store and choose Add from photos. Review AI suggestions, then add your prices, colors and SKUs before publishing. Shop image files stay on that server.</p>
-        <a href={panelHref('catalog')} className="mt-3 inline-block text-sm font-semibold text-indigo-700">Manage the cloud catalog</a>
+      case 'upload': return <div className="space-y-4">
+        <ProductPhotos key={overview.slug} slug={overview.slug} storeUrl={storeUrl} />
+        {window.kobeOS && <details className={tile}>
+          <summary className="cursor-pointer font-semibold">Guided intake for new products on this computer</summary>
+          <div className="mt-4 h-[75dvh]"><PhotoIntake productMode /></div>
+        </details>}
       </div>;
       case 'catalog': return <Catalog referenceOnly={!window.kobeOS} />;
       case 'purchasing': return <Purchasing />;
@@ -137,7 +140,7 @@ export default function RetailWorkspace({ slug, basePath }: { slug: string; base
       case 'agents': return <Agents />;
       case 'channels': return <div className="space-y-4">
         <div className={`${tile} flex flex-wrap gap-3`}>
-          {storeUrl && <a className={action} href={`https://${overview.slug}.kobeapptz.com/?view=feed`}>Open Discover <ArrowUpRight size={16} /></a>}
+          <a className={action} href={panelHref('upload')}>Manage product photos <ArrowUpRight size={16} /></a>
           {storeUrl && <a className="inline-flex items-center gap-1 px-2 text-sm font-semibold text-indigo-700" href={storeUrl}>Open product grid <ArrowUpRight size={16} /></a>}
           {overview.slug && <a className="inline-flex items-center gap-1 px-2 text-sm font-semibold text-indigo-700" href={`/m/${encodeURIComponent(overview.slug)}`}>Open mobile modules <ArrowUpRight size={16} /></a>}
         </div>

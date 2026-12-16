@@ -12,13 +12,18 @@ const MAX_BYTES = 1024 * 1024;
  * matters most on the Windows origin, where a broken sharp install would
  * otherwise turn every upload in KobeOS into a message blaming the seller.
  */
-export async function optimizePhoto(file: { originalname: string; mimetype: string; buffer: Buffer; size: number }) {
+export async function optimizePhoto(file: { originalname: string; mimetype: string; buffer: Buffer; size: number }, allowedFormats?: readonly string[]) {
   // Decode first and on its own, so an unreadable upload is distinguishable
   // from a conversion pipeline that is itself broken.
+  let format: string | undefined;
   try {
-    await sharp(file.buffer, { limitInputPixels: 80_000_000 }).metadata();
+    ({ format } = await sharp(file.buffer, { limitInputPixels: 80_000_000 }).metadata());
   } catch (cause) {
     throw new BadRequestException('This photo could not be converted. Choose a JPG, PNG or WebP image up to 80 megapixels.', { cause });
+  }
+
+  if (allowedFormats && (!format || !allowedFormats.includes(format))) {
+    throw new BadRequestException('Choose a JPEG, PNG or WebP image.');
   }
 
   let width = 1920;

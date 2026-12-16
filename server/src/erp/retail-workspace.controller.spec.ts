@@ -30,7 +30,7 @@ describe('RetailWorkspaceController', () => {
       listKdsTickets: jest.fn().mockResolvedValue([]),
     };
     const repos = new Map<unknown, unknown>([[StoreSettings, stores], [RetailMember, memberships], [PosProduct, products], [PosOrder, orders]]);
-    controller = new RetailWorkspaceController({ getRepository: (target: unknown) => repos.get(target) } as DataSource, {} as DiscountApprovalService, pos as unknown as OrdersService, {} as KdsDisplayTokens);
+    controller = new RetailWorkspaceController({ getRepository: (target: unknown) => repos.get(target) } as DataSource, {} as DiscountApprovalService, pos as unknown as OrdersService, {} as KdsDisplayTokens, {} as import('../media/media.service').MediaAssetsService);
   });
 
   it('scopes staff reads to the selected shop and omits private product costs', async () => {

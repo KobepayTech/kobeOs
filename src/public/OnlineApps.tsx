@@ -22,7 +22,9 @@ export default function OnlineApps({ store }: { store: string | null }) {
   const apex = 'https://kobeapptz.com';
   const workspace = slug ? [
     ['Storefront', apex + '/shop/' + slug],
-    ['Staff workspace', apex + '/m/' + slug],
+    ['Shop admin · Product photos (owner sign-in)', apex + '/erp/' + slug + '/admin'],
+    ['Retail staff workspace (sign-in)', apex + '/erp/' + slug],
+    ['Mobile modules', apex + '/m/' + slug],
   ] : [];
   return <main data-surface="light" className="min-h-dvh bg-slate-100 px-4 py-10 text-slate-900">
     <div className="mx-auto max-w-4xl">

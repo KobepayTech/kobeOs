@@ -78,7 +78,7 @@ const isPrintCargoReceipt = pathname.startsWith('/print/cargo-receipt');
 const isPublicGuest =
   pathname.startsWith('/p/') ||
   (tenantSub !== null && /^\/(room|table)\//i.test(pathname));
-const retailRoute = pathname.match(/^\/erp(?:\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))?\/?$/i);
+const retailRoute = pathname.match(/^\/erp(?:\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))?(?:\/(admin))?\/?$/i);
 const isMobileWebapp    = pathname.startsWith('/m/');
 const isKdsDisplay      = pathname.startsWith('/display/orders');
 // Mzigo subdomain hosts both the public Mzigo console AND the waybill
@@ -225,7 +225,7 @@ if (pathname === '/kobetech-admin' || pathname === '/kobetech-admin/') {
   import('./public/GuestPortal').then(({ default: GuestPortal }) => mount(<GuestPortal />));
 } else if (retailRoute) {
   import('./apps/retail-workspace').then(({ default: RetailWorkspace }) =>
-    mount(<RetailWorkspace slug={retailRoute[1]?.toLowerCase() ?? tenantSub ?? ''} basePath={browserPathname} />));
+    mount(<RetailWorkspace slug={retailRoute[1]?.toLowerCase() ?? tenantSub ?? ''} basePath={browserPathname.replace(/\/admin\/?$/i, '')} admin={Boolean(retailRoute[2])} />));
 } else if (pathname === '/apps' || pathname === '/apps/') {
   import('./public/OnlineApps').then(({ default: OnlineApps }) => mount(<OnlineApps store={tenantSub} />));
 } else if (isMobileWebapp) {
