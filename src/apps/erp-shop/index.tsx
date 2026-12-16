@@ -687,7 +687,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   }, [customerProfile?.freeJerseyCredits, rewardJerseys]);
 
   const addToCart = (product: Product) => {
-    if (data?.publicStore && (!Array.isArray(product.variants) || product.variants.length)) { setBuyerProduct(product); return; }
+    if (publicJohsport && (!Array.isArray(product.variants) || product.variants.length)) { setBuyerProduct(product); return; }
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
@@ -813,7 +813,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   const fulfillmentLocation = (fulfillmentMethod === 'PICKUP' ? pickupLocation : checkoutForm.address).trim();
   const handlePlaceOrder = async () => {
     if (!checkoutForm.name || !checkoutForm.phone || !fulfillmentLocation) return;
-    if (data?.publicStore && cart.some(({ product }) => !Array.isArray(product.variants) || product.variants.length > 0)) {
+    if (publicJohsport && cart.some(({ product }) => !Array.isArray(product.variants) || product.variants.length > 0)) {
       setOrderError('These product options cannot be submitted through this checkout. No order was sent.');
       return;
     }
@@ -960,8 +960,10 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       {fullscreenFeed ? (
         <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
           emptyText={searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : emptyCatalogueCopy}
-          compact onBuy={setBuyerProduct} onLike={product => buyer.toggleLike(product.id)} likes={buyer.likes}
-          header={<TopShopCart count={publicCartCount} onOpen={() => setBuyerCartOpen(true)} />}
+          compact onBuy={publicJohsport ? setBuyerProduct : undefined} onLike={publicJohsport ? product => buyer.toggleLike(product.id) : undefined} likes={buyer.likes}
+          onOpen={!publicJohsport ? product => { setReviewsRequested(false); setSelectedProduct(product); } : undefined}
+          onAdd={!publicJohsport ? addToCart : undefined}
+          header={publicJohsport && <TopShopCart count={publicCartCount} onOpen={() => setBuyerCartOpen(true)} />}
           live={<>
             {liveReservation && <p role="status" className="mb-1 rounded-lg bg-fuchsia-950 px-3 py-2 text-sm font-semibold text-white">
               {liveReservation.platform.toUpperCase()} LIVE reservation added to your cart · {liveReservation.reservationCode}
@@ -970,7 +972,8 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
             <LiveShoppingBanner compact slug={slug} onReserve={reserveFromLiveBanner} />
           </>}
           footer={<div className="flex items-center gap-2"><ShopModePicker mode={mode} onChange={chooseMode} />
-            <button type="button" className="min-h-10 rounded-full border border-white/40 px-4 text-sm font-semibold" onClick={() => setBuyerSearchOpen(true)}>Search</button></div>
+            {publicJohsport ? <button type="button" className="min-h-10 rounded-full border border-white/40 px-4 text-sm font-semibold" onClick={() => setBuyerSearchOpen(true)}>Search</button>
+              : <button type="button" aria-label={`Shopping bag, ${cartCount} items`} className="min-h-10 rounded-full border border-white/40 px-4 text-sm font-semibold" onClick={() => setIsCartOpen(true)}>Bag · {cartCount}</button>}</div>
           } />
       ) : <>
       {liveReservation && (
@@ -1000,8 +1003,8 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         onSelectCategory={selectShopCategory}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        cartCount={data?.publicStore ? publicCartCount : cartCount}
-        onOpenCart={() => data?.publicStore ? setBuyerCartOpen(true) : setIsCartOpen(true)}
+        cartCount={publicJohsport ? publicCartCount : cartCount}
+        onOpenCart={() => publicJohsport ? setBuyerCartOpen(true) : setIsCartOpen(true)}
         onGoStores={() => setSlug('')}
         onPickNav={(v) => setView(v as StorefrontView)}
         onSignup={() => setIsSignupOpen(true)}
@@ -1106,7 +1109,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                       wished={wishlistIds.includes(product.id)}
                       onOpen={prod => { setReviewsRequested(false); setSelectedProduct(prod); }}
                       onOpenReviews={prod => { setReviewsRequested(true); setSelectedProduct(prod); }}
-                      onAddToCart={data?.publicStore ? setBuyerProduct : addToCart} onAddToWishlist={prod => toggleWishlist(prod.id)} />)}
+                      onAddToCart={publicJohsport ? setBuyerProduct : addToCart} onAddToWishlist={prod => toggleWishlist(prod.id)} />)}
                   </div>
                 )}
               </section>
@@ -1122,9 +1125,9 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         onLike={() => { if (!buyer.likes.includes(buyerProduct.id)) buyer.toggleLike(buyerProduct.id); }} />}
       {buyerCartOpen && <SavedShopCart products={catalogueProducts} bag={buyer.bag} likes={buyer.likes} onRemove={buyer.remove}
         onClose={() => setBuyerCartOpen(false)}
-        notice={standardSelections.length === buyer.bag.length ? 'Review your saved selections.' : 'Some selections need variant-aware checkout or new stock confirmation. They will stay saved and will not be submitted.'}
+        notice={standardSelections.length === buyer.bag.length ? 'Review your saved selections.' : 'Some selections need variant-aware checkout or new stock confirmation. Remove unavailable selections to use ordinary checkout. No variant selection will be sent through it.'}
         onStandardCheckout={cart.length > 0 ? () => { setBuyerCartOpen(false); setIsCartOpen(true); } : undefined}
-        onCheckout={standardSelections.length ? () => {
+        onCheckout={standardSelections.length && standardSelections.length === buyer.bag.length ? () => {
           transferred.current = standardSelections.map(line => line.product.id);
           setCart(current => [...current.filter(line => !transferred.current.includes(line.product.id)), ...standardSelections]);
           setBuyerCartOpen(false); setIsCartOpen(true);
@@ -1164,7 +1167,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                 </Button>
                 <Button
                   variant="outline"
-                  onClick={() => { if (data?.publicStore) { setBuyerProduct(selectedProduct); setSelectedProduct(null); } else setWriteQtyProduct(selectedProduct); }}
+                  onClick={() => { if (publicJohsport) { setBuyerProduct(selectedProduct); setSelectedProduct(null); } else setWriteQtyProduct(selectedProduct); }}
                   disabled={selectedProduct.stock <= 0}
                   title="Write a quantity"
                   className="px-3 border-white/20 bg-white/5 hover:bg-white/10"

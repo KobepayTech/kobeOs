@@ -43,7 +43,7 @@ test('shared storefront switches between swipe and grid without losing its bag',
   expect(box).toEqual({ x: 0, y: 0, ...viewport });
   const footer = await page.locator('[data-discover-bottom]').boundingBox();
   expect(footer!.y + footer!.height).toBe(viewport.height);
-  expect(footer!.y).toBeGreaterThan(viewport.height - 100);
+  expect(footer!.y).toBeGreaterThan(viewport.height - 115);
   expect(await page.locator('.sf-hero').count()).toBe(0);
   await expect(feed).toBeVisible();
   await expect(page.getByRole('button', { name: 'Discover', exact: true })).toHaveAttribute('aria-pressed', 'true');

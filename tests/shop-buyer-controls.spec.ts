@@ -8,7 +8,7 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       const origin = new URL(baseURL!).origin;
       const variant = { id: 'red-large', name: 'Red Large', attributes: { Color: 'Red', Size: 'L' } };
       const products = [
-        { id:'shirt', name:'Test shirt', sku:'SHIRT', category:'Shirts', currency:'TZS',price:25000,stock:4,variants:[variant] },
+        { id:'shirt', name:'Test shirt', sku:'SHIRT', category:'Shirts', currency:'TZS',price:25000,stock:4,variants:[variant,{ id:'blue-small',name:'Blue Small',attributes:{ Color:'Blue', Size:'S' } }] },
         { id:'cap', name:'Test cap', sku:'CAP', category:'Caps', currency:'TZS',price:8000,stock:6,variants:[] },
         { id:'unknown', name:'Unknown option fixture', sku:'OLD', category:'Shirts', currency:'TZS',price:5000,stock:4 },
       ];
@@ -47,11 +47,17 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await page.getByRole('spinbutton',{name:'Quantity'}).fill('2');
       await page.getByRole('button',{name:'Add to cart',exact:true}).click();
       await expect(page.getByRole('button',{name:'Shopping bag, 2 items'})).toBeVisible();
+      await page.getByRole('button',{name:'Buy Test shirt'}).click();
+      await page.getByRole('combobox',{name:/size \/ colour/i}).selectOption('blue-small');
+      await page.getByRole('spinbutton',{name:'Quantity'}).fill('3');
+      await page.getByRole('button',{name:'Add to cart',exact:true}).click();
       await page.reload();
       await expect(page.getByRole('button',{name:'Like Test shirt'})).toHaveAttribute('aria-pressed','true');
-      await page.getByRole('button',{name:'Shopping bag, 2 items'}).click();
+      await page.getByRole('button',{name:'Shopping bag, 5 items'}).click();
       await expect(page.getByRole('dialog').getByText(/2 × Test shirt/)).toBeVisible();
       await expect(page.getByRole('dialog').getByText(/Size: L/)).toBeVisible();
+      await expect(page.getByRole('dialog').getByText(/3 × Test shirt/)).toBeVisible();
+      await expect(page.getByRole('dialog').getByText(/Color: Blue.*Size: S/)).toBeVisible();
       await expect(page.getByRole('button',{name:'Checkout',exact:true})).toHaveCount(0);
       await page.keyboard.press('Escape');
 
@@ -70,17 +76,17 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await expect(page.getByRole('heading',{name:'Test cap'})).toBeVisible();
       await page.getByRole('button',{name:'Buy Test cap'}).click();
       await page.getByRole('button',{name:'Add to cart',exact:true}).click();
-      await page.getByRole('button',{name:'Shopping bag, 3 items'}).click();
-      await page.getByRole('button',{name:'Checkout',exact:true}).click();
-      await expect(page.getByRole('dialog').getByText('Test cap')).toBeVisible();
-      await expect(page.getByRole('dialog').getByText('Test shirt')).toHaveCount(0);
+      await page.getByRole('button',{name:'Shopping bag, 6 items'}).click();
+      await expect(page.getByRole('dialog').getByText('1 × Test cap')).toBeVisible();
+      await expect(page.getByRole('button',{name:'Checkout',exact:true})).toHaveCount(0);
       await page.keyboard.press('Escape');
 
       outage = true;
       await page.reload();
       await expect(page.getByText('Synthetic shop · Browse only')).toBeVisible();
-      await page.getByRole('button',{name:'Shopping bag, 3 items'}).click();
+      await page.getByRole('button',{name:'Shopping bag, 6 items'}).click();
       await expect(page.getByRole('dialog').getByText(/2 × Test shirt/)).toBeVisible();
+      await expect(page.getByRole('dialog').getByText(/3 × Test shirt/)).toBeVisible();
       await expect(page.getByRole('dialog').getByText(/No order was sent/)).toBeVisible();
       await expect(page.getByRole('button',{name:'Checkout',exact:true})).toHaveCount(0);
       await page.keyboard.press('Escape');
@@ -88,6 +94,14 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await page.getByRole('button',{name:/Unknown option fixture/}).click();
       await expect(page.getByText('Product options haven’t been verified.',{exact:false})).toBeVisible();
       await expect(page.getByRole('button',{name:'Add to cart',exact:true})).toHaveCount(0);
+      outage = false;
+      await page.goto('/shop/johsport?view=feed');
+      await page.getByRole('button',{name:'Shopping bag, 6 items'}).click();
+      await page.getByRole('listitem').filter({hasText:'Red Large'}).getByRole('button',{name:'Remove'}).click();
+      await page.getByRole('listitem').filter({hasText:'Blue Small'}).getByRole('button',{name:'Remove'}).click();
+      await page.getByRole('button',{name:'Checkout',exact:true}).click();
+      await expect(page.getByRole('dialog').getByText('Test cap')).toBeVisible();
+      await expect(page.getByRole('dialog').getByText('Test shirt')).toHaveCount(0);
       expect(writes).toEqual([]);
     });
   });

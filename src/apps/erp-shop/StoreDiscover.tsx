@@ -16,12 +16,12 @@ export function ShopModePicker({ mode, onChange }: { mode: ShopMode; onChange: (
 
 type FeedProduct = { id: string; name: string; category?: string; price: number; currency: string; stock: number; imageUrl?: string | null };
 
-export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, onLike, likes, header, footer, emptyText, live, compact }: {
-  products: T[]; onOpen?: (product: T) => void; onBuy?: (product: T) => void; onLike?: (product: T) => void; likes?: string[]; header?: React.ReactNode; compact?: boolean; footer: React.ReactNode; emptyText: string; live?: React.ReactNode;
+export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, onAdd, onLike, likes, header, footer, emptyText, live, compact }: {
+  products: T[]; onOpen?: (product: T) => void; onBuy?: (product: T) => void; onAdd?: (product: T) => void; onLike?: (product: T) => void; likes?: string[]; header?: React.ReactNode; compact?: boolean; footer: React.ReactNode; emptyText: string; live?: React.ReactNode;
 }) {
   const feed = useRef<HTMLDivElement>(null);
   const [category, setCategory] = useState('');
-  const categories = ['', ...new Set(products.map(product => product.category?.trim()).filter((value): value is string => !!value))];
+  const categories = onBuy ? ['', ...new Set(products.map(product => product.category?.trim()).filter((value): value is string => !!value))] : [''];
   const active = categories.includes(category) ? category : '';
   const visible = active ? products.filter(product => product.category?.trim() === active) : products;
   const origin = useRef<{ x: number; y: number } | null>(null);
@@ -59,12 +59,19 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, 
           ? <img src={assetUrl(product.imageUrl)} alt="" loading={index < 2 ? 'eager' : 'lazy'} className="absolute inset-0 -z-20 h-full w-full object-contain" />
           : <div className="absolute inset-0 -z-20 grid place-content-center gap-2 bg-slate-900 text-center text-slate-400"><ImageOff aria-hidden className="mx-auto" />No photo yet</div>}
         <div className="absolute inset-x-0 bottom-0 -z-10 h-1/2 bg-gradient-to-t from-black via-black/80 to-transparent" />
-        <div className={`mx-auto w-full max-w-5xl px-4 pr-14 sm:px-12 sm:pr-20 ${compact ? 'pb-[calc(6.7rem+env(safe-area-inset-bottom))]' : 'pb-[calc(12rem+env(safe-area-inset-bottom))]'}`}>
+        <div className={`mx-auto w-full max-w-5xl px-4 pr-14 sm:px-12 sm:pr-20 ${compact ? 'pb-[calc(7.5rem+env(safe-area-inset-bottom))]' : 'pb-[calc(12rem+env(safe-area-inset-bottom))]'}`}>
           <p className="text-xs font-semibold text-white/80">{index + 1} / {visible.length}{product.category ? ` · ${product.category}` : ''}</p>
           <h2 className="mt-2 text-2xl font-black sm:text-3xl">{product.name}</h2>
           <p className="mt-2 font-semibold">{product.currency || 'TZS'} {Number(product.price).toLocaleString('en-TZ', { maximumFractionDigits: 2 })}</p>
         </div>
-        <div aria-label="Product actions" className="absolute right-3 top-1/2 flex -translate-y-1/2 flex-col items-end gap-3 sm:right-8">
+        {!onBuy && <div className="absolute left-[max(1rem,calc((100%-65rem)/2))] bottom-[calc(4.5rem+env(safe-area-inset-bottom))] flex gap-2">
+          {onOpen && <button type="button" onClick={() => onOpen(product)} className="rounded-full border border-white bg-black/70 px-4 py-2 text-sm">View product</button>}
+          {onAdd && <button type="button" aria-label={product.stock > 0 ? `Add ${product.name} to cart` : undefined} disabled={product.stock <= 0}
+            className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-950 disabled:bg-slate-400" onClick={() => onAdd(product)}>
+            {product.stock > 0 ? 'Add to cart' : 'Out of stock'}
+          </button>}
+        </div>}
+        {onBuy && <div aria-label="Product actions" className="absolute right-3 top-1/2 flex -translate-y-1/2 flex-col items-end gap-3 sm:right-8">
           {onLike && <button type="button" aria-label={`Like ${product.name}`} aria-pressed={likes?.includes(product.id) ?? false}
             className="grid h-11 w-11 place-items-center rounded-full border border-white/70 bg-slate-950/90 text-white aria-pressed:bg-rose-700"
             onClick={() => onLike(product)}><Heart aria-hidden size={20} /></button>}
@@ -72,14 +79,14 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, 
             className="min-h-11 min-w-14 rounded-full border border-red-300/50 bg-[#b91c1c] px-4 py-2 text-sm font-bold text-white hover:bg-red-800 focus-visible:ring-2 focus-visible:ring-white"
             onClick={() => onBuy(product)}>Buy</button>}
           {onOpen && <button type="button" className="rounded-full border border-white/60 bg-black/60 px-4 py-2 text-sm font-semibold" onClick={() => onOpen(product)}>View product</button>}
-        </div>
+        </div>}
       </article>)}
     </div>
     {visible.length > 1 && <div className={`absolute right-2 flex flex-col gap-2 sm:right-5 ${compact ? 'bottom-[calc(7rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(13rem+env(safe-area-inset-bottom))]'}`}>
       <button type="button" aria-label="Previous product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(-1)}><ArrowUp aria-hidden size={18} /></button>
       <button type="button" aria-label="Next product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(1)}><ArrowDown aria-hidden size={18} /></button>
     </div>}
-    <div className="pointer-events-none absolute inset-x-2 bottom-[calc(4.65rem+env(safe-area-inset-bottom))] mx-auto max-w-xl [&>*]:pointer-events-auto">
+    <div className="pointer-events-none absolute inset-x-2 bottom-[calc(7rem+env(safe-area-inset-bottom))] mx-auto max-w-xl [&>*]:pointer-events-auto">
       {live}
     </div>
     {header}

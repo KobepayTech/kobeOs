@@ -63,10 +63,11 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
     </div>
     <button type="button" className="underline" onClick={() => window.location.reload()}>Check if checkout is back</button>
   </div>;
-  const cartControl = <TopShopCart count={buyer.bag.reduce((n, item) => n + item.quantity, 0)} onOpen={() => setCartOpen(true)} />;
+  const pilot = slug === 'johsport';
+  const cartControl = pilot && <TopShopCart count={buyer.bag.reduce((n, item) => n + item.quantity, 0)} onOpen={() => setCartOpen(true)} />;
   return <>
     {mode === 'feed' ? (
-      <StoreDiscover key={query} products={products} emptyText={empty} onBuy={setSelected} onLike={product => buyer.toggleLike(product.id)} likes={buyer.likes} header={cartControl} footer={footer} />
+      <StoreDiscover key={query} products={products} emptyText={empty} onBuy={pilot ? setSelected : undefined} onOpen={pilot ? undefined : setSelected} onLike={pilot ? product => buyer.toggleLike(product.id) : undefined} likes={buyer.likes} header={cartControl} footer={footer} />
     ) : (
       <div className="fixed inset-x-0 top-0 z-30 h-dvh overflow-hidden bg-slate-950 text-white">
         {cartControl}
@@ -97,9 +98,16 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
         </form>
       </DialogContent>
     </Dialog>
-    {selected && <BuySelection key={selected.id} product={selected} offline onClose={() => setSelected(null)}
+    {selected && pilot && <BuySelection key={selected.id} product={selected} offline onClose={() => setSelected(null)}
       onAdd={buyer.add} onLike={() => { if (!buyer.likes.includes(selected.id)) buyer.toggleLike(selected.id); }} />}
-    {cartOpen && <SavedShopCart products={snapshot.products} bag={buyer.bag} likes={buyer.likes} onRemove={buyer.remove}
+    {selected && !pilot && <Dialog open onOpenChange={open => { if (!open) setSelected(null); }}>
+      <DialogContent className="max-w-[calc(100%-2rem)] bg-slate-900 text-white sm:max-w-md">
+        <DialogTitle>{selected.name}</DialogTitle><DialogDescription>Saved product details · not available to order right now</DialogDescription>
+        {selected.imageUrl && <img className="max-h-[42dvh] w-full rounded-xl object-contain" src={selected.imageUrl} alt={selected.name} />}
+        <p>Last published price: {priceLabel(selected)}</p>{selected.category && <p>{selected.category}</p>}
+      </DialogContent>
+    </Dialog>}
+    {cartOpen && pilot && <SavedShopCart products={snapshot.products} bag={buyer.bag} likes={buyer.likes} onRemove={buyer.remove}
       notice="This cart is saved on this device. Checkout is unavailable until the shop can confirm your selection. No order was sent."
       onClose={() => setCartOpen(false)} />}
   </>;
