@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import PendingStorefrontRequests from './PendingStorefrontRequests';
 import { api } from '@/lib/api';
 import { Receipt, Loader2, ChevronRight } from 'lucide-react';
 
@@ -62,6 +63,7 @@ export default function MobileOrders() {
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-24">
+        <PendingStorefrontRequests />
         {loading ? (
           <div className="grid place-items-center py-12"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
         ) : err ? (

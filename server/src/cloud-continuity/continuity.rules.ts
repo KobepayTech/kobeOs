@@ -19,7 +19,7 @@
 export type AllotmentStatus = 'ACTIVE' | 'RECLAIM_REQUESTED' | 'RELEASED';
 
 /** Outbox record kinds the cloud can originate. */
-export type OutboxKind = 'BOOKING' | 'ORDER' | 'CANCELLATION' | 'ALLOTMENT_RELEASE';
+export type OutboxKind = 'BOOKING' | 'ORDER' | 'CANCELLATION' | 'ALLOTMENT_RELEASE' | 'STOREFRONT_REQUEST';
 
 export interface SnippetAllowance {
   /** Actual stock the merchant reported. Never reduced by an online sale. */
