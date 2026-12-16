@@ -68,7 +68,7 @@ jobs:
         env:
           SNAPSHOT_NAMESPACE: ${{ vars.PUBLIC_SHOP_SNAPSHOTS_KV_ID }}
           SNAPSHOT_SLUGS: ${{ vars.PUBLIC_SHOP_SNAPSHOT_SLUGS }}
-          PROVISION_JOHSPORT: ${{ inputs.provision_johsport_snapshot || false }}
+          PROVISION_JOHSPORT: ${{ inputs.provision_johsport_snapshot || (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
         run: node deploy/public-frontend/release-snapshots.mjs
       - name: Validate Worker and static assets
         run: deploy/cloudflare-primary-api/node_modules/.bin/wrangler deploy --config deploy/public-frontend/wrangler.release.json --dry-run
