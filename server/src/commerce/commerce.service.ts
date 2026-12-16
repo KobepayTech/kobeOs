@@ -6,6 +6,7 @@ import { DataSource, EntityManager, In, LessThanOrEqual, Repository } from 'type
 import sharp from 'sharp';
 import { AiService } from '../ai/ai.service';
 import { PosProduct } from '../pos/pos.entity';
+import { StoreSettings } from '../store-settings/store-settings.entity';
 import { Property, PropertyUnit } from '../property/property.entity';
 import { PlatformEventsService, PlatformNotificationService } from '../platform/platform.service';
 import {
@@ -306,7 +307,18 @@ export class CommerceService implements OnModuleInit {
 
     const products = rows.length ? await this.products.find({ where: { id: In(rows.map((row) => row.productId)) } }) : [];
     const productMap = new Map(products.map((product) => [product.id, product]));
+    // A claimed physical unit alone does not publish an ERP shop. Join the
+    // merchant's canonical, explicitly published settings by verified owner.
+    const ownerIds = Array.from(new Set(allBusinesses.map(row => row.ownerUserId).filter((id): id is string => Boolean(id))));
+    const publishedStores = ownerIds.length ? await this.repo(StoreSettings).find({
+      select: { ownerId: true, domainSlug: true, storeName: true },
+      where: { ownerId: In(ownerIds), isPublished: true },
+    }) : [];
+    const storefrontByOwner = new Map(publishedStores.filter(row => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(row.domainSlug))
+      .map(row => [row.ownerId, { slug: row.domainSlug, name: row.storeName }]));
+    const activeBusinessById = new Map(allBusinesses.map(row => [row.id, row]));
     const publicShops = shops.map((shop) => {
+      const merchant = shop.status === 'CLAIMED' && shop.businessId ? activeBusinessById.get(shop.businessId) : undefined;
       const floor = floorMap.get(shop.floorId);
       const unit = unitMap.get(`${(floor?.name || 'Ground').trim().toLowerCase()}::${shop.unitNumber.toLowerCase()}`);
       const business = shop.businessId ? businessMap.get(shop.businessId) : undefined;
@@ -316,6 +328,7 @@ export class CommerceService implements OnModuleInit {
         unitNumber: shop.unitNumber,
         status: shop.status,
         categoryId: shop.categoryId,
+        storefront: merchant?.ownerUserId ? storefrontByOwner.get(merchant.ownerUserId) ?? null : null,
         floor: floor ? { id: floor.id, name: floor.name, code: floor.code, level: floor.level } : null,
         business: business ? {
           id: business.id,

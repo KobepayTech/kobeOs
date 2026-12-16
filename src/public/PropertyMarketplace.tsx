@@ -11,6 +11,7 @@ interface Shop {
   id: string; publicCode: string; unitNumber: string; status: 'AVAILABLE' | 'CLAIMED' | 'INACTIVE'; categoryId: string;
   floor: Floor | null;
   business: null | { id: string; businessId: string; name: string; publicSlug: string; phone: string; tier: string; logoUrl: string; whatsapp: string };
+  storefront?: null | { slug: string; name: string };
   vacancy: null | { type: string; rentAmount: number; currency: string; sqft: number; status: string };
 }
 interface Variant { attributes?: Record<string, string> }
@@ -148,7 +149,9 @@ export default function PropertyMarketplace({ slug, shopCode = '' }: { slug: str
       </header>
 
       {selectedShop ? (
-        <ShopHero site={data.site} shop={selectedShop} products={data.products.length} brand={brand} />
+        <><ShopHero site={data.site} shop={selectedShop} products={data.products.length} brand={brand} />
+          {selectedShop.storefront && <a className="mx-auto my-4 block max-w-7xl px-4 font-semibold text-emerald-700"
+            href={`https://kobeapptz.com/shop/${encodeURIComponent(selectedShop.storefront.slug)}`}>Open {selectedShop.storefront.name} storefront</a>}</>
       ) : (
         <section className="relative overflow-hidden bg-slate-950 text-white">
           {data.site.imageUrl && <img src={publicAssetUrl(data.site.imageUrl)} className="absolute inset-0 h-full w-full object-cover opacity-25" />}
@@ -190,8 +193,8 @@ export default function PropertyMarketplace({ slug, shopCode = '' }: { slug: str
             <div><span className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-700">Directory</span><h2 className="mt-1 text-2xl font-black">Businesses inside {data.site.name}</h2></div>
             <select value={floor} onChange={(event) => setFloor(event.target.value)} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold"><option value="">All floors</option>{data.floors.map((item) => <option key={item.id} value={item.code}>{item.name} · {item.shopCount} shops</option>)}</select>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{data.shops.filter((shop) => shop.business && shop.status === 'CLAIMED').slice(0, 18).map((shop) => <a key={shop.id} href={`/shop/${shop.publicCode}`} className="group rounded-3xl border border-slate-200 bg-white p-4 transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lg">
-            <div className="flex items-center gap-3"><div className="grid h-12 w-12 place-items-center overflow-hidden rounded-2xl bg-emerald-50 text-emerald-700">{shop.business?.logoUrl ? <img src={publicAssetUrl(shop.business.logoUrl)} className="h-full w-full object-cover" /> : <Store className="h-5 w-5" />}</div><div className="min-w-0 flex-1"><b className="block truncate">{shop.business?.name}</b><span className="text-xs text-slate-500">{shop.floor?.name || 'Ground'} · {shop.publicCode}</span></div><ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-emerald-600" /></div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{data.shops.filter((shop) => (shop.business || shop.storefront) && shop.status === 'CLAIMED').slice(0, 18).map((shop) => <a key={shop.id} href={shop.storefront ? `https://kobeapptz.com/shop/${encodeURIComponent(shop.storefront.slug)}` : `/shop/${shop.publicCode}`} className="group rounded-3xl border border-slate-200 bg-white p-4 transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lg">
+            <div className="flex items-center gap-3"><div className="grid h-12 w-12 place-items-center overflow-hidden rounded-2xl bg-emerald-50 text-emerald-700">{shop.business?.logoUrl ? <img src={publicAssetUrl(shop.business.logoUrl)} className="h-full w-full object-cover" /> : <Store className="h-5 w-5" />}</div><div className="min-w-0 flex-1"><b className="block truncate">{shop.storefront?.name || shop.business?.name}</b><span className="text-xs text-slate-500">{shop.floor?.name || 'Ground'} · {shop.publicCode}</span></div><ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-emerald-600" /></div>
             {shop.categoryId && <span className="mt-3 inline-block rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-black text-slate-500">{shop.categoryId}</span>}
           </a>)}</div>
         </section>}
