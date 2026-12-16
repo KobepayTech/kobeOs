@@ -1,3 +1,4 @@
+import { readShopMode, ShopModePicker, StoreDiscover, type ShopMode } from './StoreDiscover';
 import { socialPaymentMessage, type SocialCheckoutPayment } from '../../public/social-checkout-payment';
 import { assetUrl } from '@/lib/api';
 import { useState, useMemo, useEffect } from 'react';
@@ -365,22 +366,6 @@ function ProductReviews({
 
 /** Placeholder product card shown when the catalogue is empty (or loading) —
  *  the "shadow box" where a product image, title, price and Add button go. */
-function ProductSkeleton() {
-  return (
-    <div className="rounded-xl border border-slate-200 overflow-hidden bg-white animate-pulse">
-      <div className="aspect-square bg-slate-200/80" />
-      <div className="p-3 space-y-2">
-        <div className="h-3.5 rounded bg-slate-200 w-4/5" />
-        <div className="h-3 rounded bg-slate-100 w-2/5" />
-        <div className="flex items-center justify-between pt-1">
-          <div className="h-4 rounded bg-slate-200 w-1/3" />
-          <div className="h-8 w-8 rounded-lg bg-slate-200" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   // Priority: prop > subdomain auto-detect > empty (shows SlugPicker)
   const initialSlug =
@@ -388,6 +373,17 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     detectSubdomainSlug() ||
     '';
 
+  const [mode, setMode] = useState<ShopMode>(() => {
+    const query = new URLSearchParams(window.location.search);
+    return data?.publicStore || query.has('view') ? readShopMode(window.location.search) : 'grid';
+  });
+  const chooseMode = (next: ShopMode) => {
+    setMode(next);
+    if (!data?.publicStore) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', next);
+    window.history.replaceState(window.history.state, '', url);
+  };
   const [slug, setSlug] = useState(initialSlug);
   const [settings, setSettings] = useState<StoreSettings | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -627,6 +623,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       .then((body: { settings: StoreSettings; products: Product[] }) => {
         if (cancelled) return;
         setSettings(body.settings);
+        if (!body.settings || !Array.isArray(body.products)) throw new Error('Store catalogue is temporarily unavailable.');
         setProducts(body.products);
       })
       .catch((e: Error) => { if (!cancelled) setError(e.message); })
@@ -957,7 +954,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         bannerHeadline={settings.bannerHeadline}
         bannerSubtext={settings.bannerSubtext}
         bannerCta={settings.bannerCta}
-        bannerVisible={view === 'home' && settings.bannerVisible}
+        bannerVisible={view === 'home' && mode === 'grid' && settings.bannerVisible}
         categories={categories}
         selectedCategory={selectedCategory}
         onSelectCategory={selectShopCategory}
@@ -1056,31 +1053,26 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
             />
           ) : (
             <>
-              <div id="store-product-grid" className={`grid gap-4 p-6 scroll-mt-4 ${gridClass}`}>
-                {filteredProducts.map((p) => (
-                  <ShopProductCard
-                    key={p.id}
-                    product={p}
-                    wished={wishlistIds.includes(p.id)}
-                    onOpen={(prod) => { setReviewsRequested(false); setSelectedProduct(prod); }}
-                    onOpenReviews={(prod) => { setReviewsRequested(true); setSelectedProduct(prod); }}
-                    onAddToCart={(prod) => addToCart(prod)}
-                    onAddToWishlist={(prod) => toggleWishlist(prod.id)}
-                  />
-                ))}
-                {/* Empty catalogue: show placeholder "shadow" cards so the shop
-                    reads as a shop-in-progress, not a broken page. */}
-                {filteredProducts.length === 0 && Array.from({ length: cols >= 4 ? 8 : 6 }).map((_, i) => (
-                  <ProductSkeleton key={`sk-${i}`} />
-                ))}
-              </div>
-              {filteredProducts.length === 0 && (
-                <div className="flex flex-col items-center justify-center pb-10 -mt-4 text-slate-400">
-                  <ShoppingBag className="w-8 h-8 mb-2 opacity-40" />
-                  <p className="text-sm font-medium">No products yet</p>
-                  <p className="text-xs text-slate-500">Your items will appear here once added.</p>
-                </div>
-              )}
+              <section id="store-product-grid" className="scroll-mt-4 px-3 pb-6 sm:px-5">
+                <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>
+                {filteredProducts.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-12 text-slate-500">
+                    <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
+                    <p className="text-sm font-semibold">{searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}</p>
+                  </div>
+                ) : mode === 'feed' ? (
+                  <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
+                    onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart} />
+                ) : (
+                  <div className={`grid gap-4 ${gridClass}`}>
+                    {filteredProducts.map(product => <ShopProductCard key={product.id} product={product}
+                      wished={wishlistIds.includes(product.id)}
+                      onOpen={prod => { setReviewsRequested(false); setSelectedProduct(prod); }}
+                      onOpenReviews={prod => { setReviewsRequested(true); setSelectedProduct(prod); }}
+                      onAddToCart={addToCart} onAddToWishlist={prod => toggleWishlist(prod.id)} />)}
+                  </div>
+                )}
+              </section>
             </>
           )}
         </ScrollArea>
