@@ -27,6 +27,31 @@ export function publicSnapshotRequest(env, slug, path, timeout) {
     signal: AbortSignal.timeout(timeout) });
 }
 const text = (value, length) => typeof value === 'string' ? value.trim().slice(0, length) : '';
+// Forward only public, selected option labels; never copy an entire variant row.
+const publicOptionLabels = /^(size|sizes|color|colors|colour|colours|uk size|eu size|us size|talla|rangi|ukubwa)$/i;
+function publicVariants(value) {
+  if (!Array.isArray(value) || value.length > 100) return undefined;
+  const ids = new Set();
+  const variants = [];
+  for (const row of value) {
+    if (!row || typeof row !== 'object' || typeof row.id !== 'string' ||
+        row.id !== row.id.trim() || !row.id || row.id.length > 128 || ids.has(row.id) ||
+        typeof row.name !== 'string' || !row.name.trim() || row.name.trim().length > 160) return undefined;
+    ids.add(row.id);
+    const optionLabels = Object.entries(row.attributes || {})
+      .filter(([label, value]) => publicOptionLabels.test(label.trim()) &&
+        typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 80)
+      .map(([label, value]) => [label.trim(), value.trim()]);
+    const price = typeof row.price === 'number' || (typeof row.price === 'string' && row.price.trim()) ? Number(row.price) : NaN;
+    variants.push({
+      id: row.id, name: row.name.trim(),
+      ...(optionLabels.length ? { attributes: Object.fromEntries(optionLabels) } : {}),
+      ...(Number.isFinite(price) && price >= 0 ? { price } : {}),
+    });
+  }
+  return variants;
+}
+
 export function projectPublicShop(slug, payload, now = Date.now()) {
   if (payload?.settings?.isPublished !== true || payload.settings.domainSlug !== slug ||
       payload.settings.template === 'site' || !Array.isArray(payload.products) || !text(payload.settings.storeName, 120)) return null;
@@ -39,7 +64,8 @@ export function projectPublicShop(slug, payload, now = Date.now()) {
     const price = typeof row.price === 'number' || (typeof row.price === 'string' && row.price.trim()) ? Number(row.price) : NaN;
     if (!id || ids.has(id) || !name || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(price) || price < 0) return [];
     ids.add(id);
-    return [{ id, name, currency, price, category: text(row.category, 80) }];
+    const variants = slug === 'johsport' ? publicVariants(row.variants) : undefined;
+    return [{ id, name, currency, price, category: text(row.category, 80), ...(variants !== undefined ? { variants } : {}) }];
   });
   return { slug, name: text(payload.settings.storeName, 120), publishedAt: now, products };
 }
@@ -106,8 +132,12 @@ export async function refreshSnapshot(env, slug, requestUrl, originResponse, now
   try { payload = JSON.parse(json); } catch { return; }
   const snapshot = projectPublicShop(slug, payload, now);
   if (!snapshot) { await store.delete(key); return; }
-  const publicPaths = new Map(payload.products.slice(0, maxProducts)
-    .filter(row => mediaPath.test(row?.imageUrl || '')).map(row => [row.id, row.imageUrl]));
+  const publicPaths = new Map(payload.products.slice(0, maxProducts).flatMap(row => {
+    if (mediaPath.test(row?.imageUrl || '')) return [[row.id, row.imageUrl]];
+    if (slug !== 'johsport' || !Array.isArray(row?.imageUrls)) return [];
+    const photo = row.imageUrls.slice(0, 12).find(path => typeof path === 'string' && mediaPath.test(path));
+    return photo ? [[row.id, photo]] : [];
+  }));
   // One KV write per refresh, including bounded independently readable photos.
   await Promise.all(snapshot.products.filter(product => publicPaths.has(product.id)).slice(0, 12).map(async product => {
     const imageUrl = await copyPublicPhoto(env, slug, publicPaths.get(product.id), requestUrl);
