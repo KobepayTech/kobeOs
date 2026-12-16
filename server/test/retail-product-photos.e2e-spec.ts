@@ -3,6 +3,8 @@ import sharp from 'sharp';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { MediaAsset } from '../src/media/media.entity';
+import { optimizePhoto } from '../src/media/optimize-photo';
+import { uploadQuotaFunction } from '../src/migrations/1797480000000-AccountFreeUploadQuota';
 import { PosProduct } from '../src/pos/pos.entity';
 import { StoreSettings } from '../src/store-settings/store-settings.entity';
 import { bootTestApp, resetDb } from './setup';
@@ -63,5 +65,38 @@ describe('Retail web product photos', () => {
     expect(Number(saved.price)).toBe(25000);
     expect(saved.stock).toBe(4);
     expect(saved.imageUrls).toContain(result.body.imageUrl);
+  });
+  it('creates private catalogue drafts and makes them visible only when explicitly published', async () => {
+    await resetDb(app);
+    const register = async (name: string) => {
+      const r = await request(http).post('/api/auth/register').send({email:`${name}@example.test`,password:'synthetic-only'}).expect(201);
+      return { id:r.body.user.id, auth:{Authorization:`Bearer ${r.body.accessToken}`} };
+    };
+    const [owner, other] = await Promise.all([register('draft-owner'),register('draft-other')]);
+    await db.getRepository(StoreSettings).save({ ownerId:owner.id, domainSlug:slug, isPublished:true });
+    const items = '/api/retail-workspace/catalogue-items';
+    const payload = { name:'Synthetic catalogue item', price:25000 };
+    await request(http).post(`${items}?slug=${slug}`).set(other.auth).send(payload).expect(403);
+    const draft = (await request(http).post(`${items}?slug=${slug}`).set(owner.auth).send(payload).expect(201)).body;
+    expect(draft.active).toBe(false);
+    const publicStore = () => request(http).get(`/api/store/${slug}`).expect(200);
+    expect((await publicStore()).body.products).toHaveLength(0);
+
+    const png = await sharp({ create: { width:12,height:12,channels:3,background:'orange' } }).png().toBuffer();
+    const compressed = await optimizePhoto({ buffer:png, originalname:'one.png', mimetype:'image/png', size:png.length });
+    await db.query(uploadQuotaFunction(compressed.size).replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'));
+    try {
+      const upload = () => request(http).post(`${catalogue}/${draft.id}?slug=${slug}`).set(owner.auth).attach('file',png,'fixture.png');
+      const secondDraft = (await request(http).post(`${items}?slug=${slug}`).set(owner.auth).send({ ...payload,name:'Other draft' }).expect(201)).body;
+      const parallel = await Promise.all([upload(),request(http).post(`${catalogue}/${secondDraft.id}?slug=${slug}`).set(owner.auth).attach('file',png,'fixture.png')]);
+      expect(parallel.map(result => result.status).sort()).toEqual([201,413]);
+      expect(await db.getRepository(MediaAsset).countBy({ ownerId:owner.id })).toBe(1);
+      expect((await publicStore()).body.products).toHaveLength(0);
+      await request(http).post(`${items}/${draft.id}/publish?slug=${slug}`).set(other.auth).expect(403);
+      await request(http).post(`${items}/${draft.id}/publish?slug=${slug}`).set(owner.auth).expect(201);
+      expect((await publicStore()).body.products).toEqual([expect.objectContaining({ id:draft.id, name:payload.name, stock:0 })]);
+    } finally {
+      await db.query(uploadQuotaFunction().replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'));
+    }
   });
 });

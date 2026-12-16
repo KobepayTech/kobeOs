@@ -4,6 +4,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { EntityManager, Repository } from 'typeorm';
 import { MediaAsset, Playlist } from './media.entity';
 import { OwnedCrudService } from '../common/owned.service';
+import { PayloadTooLargeException } from '@nestjs/common';
 import { optimizePhoto } from './optimize-photo';
 
 @Injectable()
@@ -33,7 +34,12 @@ export class MediaAssetsService extends OwnedCrudService<MediaAsset> {
       contentBinary: file.buffer,
       size: file.size,
     });
-    const saved = await repo.save(asset);
+    const saved = await repo.save(asset).catch((error: { driverError?: { constraint?: string } }) => {
+      if (error.driverError?.constraint === 'kobe_free_upload_quota') {
+        throw new PayloadTooLargeException('This account has reached its 1 GB free upload limit. Delete unused uploads before adding more.');
+      }
+      throw error;
+    });
     // Serve through the permanent public token route: <img> cannot send a
     // Bearer token, so an authenticated /media/blob URL renders broken in the
     // app, on products bound to this asset, and on the public storefront.

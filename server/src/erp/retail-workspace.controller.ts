@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { MediaAssetsService } from '../media/media.service';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { DataSource, In } from 'typeorm';
 import { CurrentUser, AuthUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -19,6 +20,12 @@ class RetailMemberDto {
   @IsEmail() @MaxLength(254) email!: string;
   @IsIn(RETAIL_ROLES) role!: RetailRole;
   @IsOptional() @IsBoolean() canFulfill?: boolean;
+}
+
+class CreateCatalogueItemDto {
+  @IsString() @IsNotEmpty() @MaxLength(120) name!: string;
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(1) @Max(1e9) price!: number;
+  @IsOptional() @IsString() @MaxLength(1000) description?: string;
 }
 
 class RetailDiscountDto {
@@ -93,9 +100,37 @@ export class RetailWorkspaceController {
 
   private async catalogueOwner(actor: AuthUser, slug?: string) {
     const { role, shop, ownerId } = await this.scope(actor, slug);
-    if (role !== 'owner') throw new ForbiddenException('Only the shop owner can manage product photos.');
+    if (role !== 'owner') throw new ForbiddenException('Only the shop owner can manage this catalogue.');
     if (!shop) throw new NotFoundException('Shop workspace is unavailable.');
     return ownerId;
+  }
+
+  @Post('catalogue-items')
+  async createCatalogueItem(@CurrentUser() actor: AuthUser, @Body() input: CreateCatalogueItemDto, @Query('slug') slug?: string) {
+    const ownerId = await this.catalogueOwner(actor, slug);
+    const name = input.name.trim();
+    if (!name) throw new BadRequestException('Enter a product name.');
+    const products = this.db.getRepository(PosProduct);
+    const row = await products.save(products.create({
+      ownerId, name, price: input.price, description: input.description?.trim() ?? '',
+      sku: `CAT-${randomUUID()}`, active: false, stock: 0, reservedStock: 0, customData: { retailCatalogueDraft: true },
+    }));
+    return { id: row.id, name: row.name, sku: row.sku, active: row.active };
+  }
+
+  @Post('catalogue-items/:id/publish')
+  async publishCatalogueItem(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('slug') slug?: string) {
+    const ownerId = await this.catalogueOwner(actor, slug);
+    return this.db.transaction(async transaction => {
+      const products = transaction.getRepository(PosProduct);
+      const item = await products.findOne({ where: { id, ownerId }, lock: { mode: 'pessimistic_write' } });
+      if (!item || item.customData?.retailCatalogueDraft !== true) throw new NotFoundException('Catalogue draft not found.');
+      if (!item.active) {
+        item.active = true;
+        await products.save(item);
+      }
+      return { id: item.id, active: item.active };
+    });
   }
 
   @Get('product-photos')
@@ -103,8 +138,8 @@ export class RetailWorkspaceController {
     const ownerId = await this.catalogueOwner(actor, slug);
     if (search !== undefined && typeof search !== 'string') throw new BadRequestException('Use one search term.');
     const query = this.db.getRepository(PosProduct).createQueryBuilder('product')
-      .select(['product.id', 'product.name', 'product.sku', 'product.imageUrl'])
-      .where('product."ownerId" = :ownerId AND product.active = true', { ownerId })
+      .select(['product.id', 'product.name', 'product.sku', 'product.imageUrl', 'product.active'])
+      .where(`product."ownerId" = :ownerId AND (product.active = true OR product."customData" ->> 'retailCatalogueDraft' = 'true')`, { ownerId })
       .orderBy('product.name', 'ASC').addOrderBy('product.id', 'ASC').take(50);
     if (search?.trim()) {
       query.andWhere('(strpos(lower(product.name), :search) > 0 OR strpos(lower(product.sku), :search) > 0)',
@@ -124,8 +159,8 @@ export class RetailWorkspaceController {
     if (!file?.size) throw new BadRequestException('Choose a product photo to upload.');
     return this.db.transaction(async transaction => {
       const products = transaction.getRepository(PosProduct);
-      const product = await products.findOne({ where: { id, ownerId, active: true }, lock: { mode: 'pessimistic_write' } });
-      if (!product) throw new NotFoundException('Product not found in this shop.');
+      const product = await products.findOne({ where: { id, ownerId }, lock: { mode: 'pessimistic_write' } });
+      if (!product || (!product.active && product.customData?.retailCatalogueDraft !== true)) throw new NotFoundException('Product not found in this shop.');
       const photo = await this.media.createFromUpload(ownerId, { ...file, originalname: 'product-photo' }, 'photo',
         { transaction, allowedFormats: ['jpeg', 'png', 'webp'] });
       product.imageUrls = [...new Set([photo.src, product.imageUrl, ...(product.imageUrls ?? [])]
