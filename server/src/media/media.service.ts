@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { MediaAsset, Playlist } from './media.entity';
 import { OwnedCrudService } from '../common/owned.service';
 import { optimizePhoto } from './optimize-photo';
@@ -20,9 +20,11 @@ export class MediaAssetsService extends OwnedCrudService<MediaAsset> {
     uid: string,
     file: { originalname: string; mimetype: string; buffer: Buffer; size: number },
     kind: MediaAsset['kind'] = 'audio',
+    options?: { transaction?: EntityManager; allowedFormats?: readonly string[] },
   ): Promise<MediaAsset> {
-    if (kind === 'photo' || kind === 'image') file = await optimizePhoto(file);
-    const asset = this.repo.create({
+    if (kind === 'photo' || kind === 'image') file = await optimizePhoto(file, options?.allowedFormats);
+    const repo = options?.transaction?.getRepository(MediaAsset) ?? this.repo;
+    const asset = repo.create({
       ownerId: uid,
       kind,
       name: file.originalname,
@@ -31,13 +33,13 @@ export class MediaAssetsService extends OwnedCrudService<MediaAsset> {
       contentBinary: file.buffer,
       size: file.size,
     });
-    const saved = await this.repo.save(asset);
+    const saved = await repo.save(asset);
     // Serve through the permanent public token route: <img> cannot send a
     // Bearer token, so an authenticated /media/blob URL renders broken in the
     // app, on products bound to this asset, and on the public storefront.
     saved.publicToken = saved.publicToken ?? randomBytes(24).toString('base64url');
     saved.src = `/api/media-public/${saved.publicToken}`;
-    return this.repo.save(saved);
+    return repo.save(saved);
   }
 
   async getBlob(uid: string, id: string): Promise<MediaAsset> {

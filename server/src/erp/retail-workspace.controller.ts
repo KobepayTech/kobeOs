@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MediaAssetsService } from '../media/media.service';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { IsBoolean, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { DataSource, In } from 'typeorm';
 import { CurrentUser, AuthUser } from '../auth/current-user.decorator';
@@ -29,7 +31,7 @@ class RetailDiscountDto {
 @Controller('retail-workspace')
 @UseGuards(JwtAuthGuard)
 export class RetailWorkspaceController {
-  constructor(private readonly db: DataSource, private readonly discounts: DiscountApprovalService, private readonly pos: OrdersService, private readonly displayTokens: KdsDisplayTokens) {}
+  constructor(private readonly db: DataSource, private readonly discounts: DiscountApprovalService, private readonly pos: OrdersService, private readonly displayTokens: KdsDisplayTokens, private readonly media: MediaAssetsService) {}
 
   private async scope(actor: AuthUser, slug?: string) {
     if (!actor.id || !['user', 'admin'].includes(actor.role ?? '')) throw new ForbiddenException();
@@ -87,6 +89,52 @@ export class RetailWorkspaceController {
       pendingOrders, pendingApprovals, linked: linked.filter(shop => !!shop.domainSlug),
       localServer: registration ? { status: registration.status, lastSeenAt: registration.lastSeenAt } : null,
     };
+  }
+
+  private async catalogueOwner(actor: AuthUser, slug?: string) {
+    const { role, shop, ownerId } = await this.scope(actor, slug);
+    if (role !== 'owner') throw new ForbiddenException('Only the shop owner can manage product photos.');
+    if (!shop) throw new NotFoundException('Shop workspace is unavailable.');
+    return ownerId;
+  }
+
+  @Get('product-photos')
+  async productPhotos(@CurrentUser() actor: AuthUser, @Query('slug') slug?: string, @Query('search') search?: string) {
+    const ownerId = await this.catalogueOwner(actor, slug);
+    if (search !== undefined && typeof search !== 'string') throw new BadRequestException('Use one search term.');
+    const query = this.db.getRepository(PosProduct).createQueryBuilder('product')
+      .select(['product.id', 'product.name', 'product.sku', 'product.imageUrl'])
+      .where('product."ownerId" = :ownerId AND product.active = true', { ownerId })
+      .orderBy('product.name', 'ASC').addOrderBy('product.id', 'ASC').take(50);
+    if (search?.trim()) {
+      query.andWhere('(strpos(lower(product.name), :search) > 0 OR strpos(lower(product.sku), :search) > 0)',
+        { search: search.trim().slice(0, 120).toLowerCase() });
+    }
+    return query.getMany();
+  }
+
+  @Post('product-photos/:id')
+  @UseInterceptors(FileInterceptor('file', { limits: { files: 1, fields: 0, fileSize: 10 * 1024 * 1024 } }))
+  async uploadProductPhoto(
+    @CurrentUser() actor: AuthUser, @Query('slug') slug: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file?: { originalname: string; mimetype: string; buffer: Buffer; size: number },
+  ) {
+    const ownerId = await this.catalogueOwner(actor, slug);
+    if (!file?.size) throw new BadRequestException('Choose a product photo to upload.');
+    return this.db.transaction(async transaction => {
+      const products = transaction.getRepository(PosProduct);
+      const product = await products.findOne({ where: { id, ownerId, active: true }, lock: { mode: 'pessimistic_write' } });
+      if (!product) throw new NotFoundException('Product not found in this shop.');
+      const photo = await this.media.createFromUpload(ownerId, { ...file, originalname: 'product-photo' }, 'photo',
+        { transaction, allowedFormats: ['jpeg', 'png', 'webp'] });
+      product.imageUrls = [...new Set([photo.src, product.imageUrl, ...(product.imageUrls ?? [])]
+        .filter((image): image is string => !!image))];
+      product.imageUrl = photo.src;
+      product.photoRepair = null;
+      await products.save(product);
+      return { id: product.id, imageUrl: product.imageUrl };
+    });
   }
 
   @Get('stock')

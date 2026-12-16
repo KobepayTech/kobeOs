@@ -1,3 +1,4 @@
+import { MediaModule } from '../media/media.module';
 import { JwtModule } from '@nestjs/jwt';
 import { KdsDisplayController, KdsDisplayTokens } from './kds-display.controller';
 import { Module } from '@nestjs/common';
@@ -8,7 +9,7 @@ import { RetailMember } from './retail-member.entity';
 import { RetailWorkspaceController } from './retail-workspace.controller';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([RetailMember]), PosModule, DiscountApprovalModule, JwtModule.register({})],
+  imports: [TypeOrmModule.forFeature([RetailMember]), PosModule, MediaModule, DiscountApprovalModule, JwtModule.register({})],
   controllers: [RetailWorkspaceController, KdsDisplayController],
   providers: [KdsDisplayTokens],
 })
