@@ -17,7 +17,7 @@ export function ShopModePicker({ mode, onChange }: { mode: ShopMode; onChange: (
 type FeedProduct = { id: string; name: string; category?: string; price: number; currency: string; stock: number; imageUrl?: string | null };
 
 export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, footer, emptyText, live }: {
-  products: T[]; onOpen: (product: T) => void; onAdd: (product: T) => void; footer: React.ReactNode; emptyText: string; live?: React.ReactNode;
+  products: T[]; onOpen?: (product: T) => void; onAdd?: (product: T) => void; footer: React.ReactNode; emptyText: string; live?: React.ReactNode;
 }) {
   const feed = useRef<HTMLDivElement>(null);
   const step = (direction: number) => feed.current?.scrollBy({ top: direction * feed.current.clientHeight });
@@ -32,17 +32,17 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, 
           ? <img src={assetUrl(product.imageUrl)} alt="" loading={index < 2 ? 'eager' : 'lazy'} className="absolute inset-0 -z-20 h-full w-full object-contain" />
           : <div className="absolute inset-0 -z-20 grid place-content-center gap-2 bg-slate-900 text-center text-slate-400"><ImageOff aria-hidden className="mx-auto" />No photo yet</div>}
         <div className="absolute inset-x-0 bottom-0 -z-10 h-1/2 bg-gradient-to-t from-black via-black/80 to-transparent" />
-        <div className="mx-auto w-full max-w-5xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pr-14 sm:px-12 sm:pr-20">
+        <div className={`mx-auto w-full max-w-5xl px-4 pr-14 sm:px-12 sm:pr-20 ${onAdd ? 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]' : 'pb-[calc(9rem+env(safe-area-inset-bottom))]'}`}>
           <p className="text-xs font-semibold text-white/80">{index + 1} / {products.length}{product.category ? ` · ${product.category}` : ''}</p>
           <h2 className="mt-2 text-2xl font-black sm:text-3xl">{product.name}</h2>
           <p className="mt-2 font-semibold">{product.currency || 'TZS'} {Number(product.price).toLocaleString('en-TZ', { maximumFractionDigits: 2 })}</p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" className="rounded-full border border-white/60 bg-black/60 px-4 py-2 text-sm font-semibold" onClick={() => onOpen(product)}>View product</button>
-            <button type="button" aria-label={product.stock > 0 ? `Add ${product.name} to cart` : undefined}
+            {onOpen && <button type="button" className="rounded-full border border-white/60 bg-black/60 px-4 py-2 text-sm font-semibold" onClick={() => onOpen(product)}>View product</button>}
+            {onAdd && <button type="button" aria-label={product.stock > 0 ? `Add ${product.name} to cart` : undefined}
               className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-bold text-slate-950 disabled:bg-slate-500 disabled:text-white"
               disabled={product.stock <= 0} onClick={() => onAdd(product)}>
               <ShoppingBag aria-hidden size={16} />{product.stock > 0 ? 'Add to cart' : 'Out of stock'}
-            </button>
+            </button>}
           </div>
         </div>
       </article>)}

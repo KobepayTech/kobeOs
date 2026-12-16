@@ -47,3 +47,11 @@ References:
 - https://developers.cloudflare.com/pages/platform/known-issues/
 - https://developers.cloudflare.com/workers/configuration/routing/routes/
 - https://developers.cloudflare.com/workers/static-assets/routing/advanced/serving-a-single-page-application/
+
+### Opt-in read-only storefronts during a shop-server outage
+
+Create a dedicated Cloudflare KV namespace for public shop snapshots, then set the production GitHub environment variables `PUBLIC_SHOP_SNAPSHOTS_KV_ID` (the namespace ID) and `PUBLIC_SHOP_SNAPSHOT_SLUGS` (`johsport` for the pilot). Do not configure a shop without approval to retain its public catalogue during outages. Alternatively explicitly run Deploy Always-On Public Frontend with `provision_johsport_snapshot` selected. If the existing deployment token permits listing and creating Workers KV namespaces, only the dedicated Johsport namespace is created and reused by name on subsequent releases. If it lacks access, normal deployment continues with the feature disabled; supply the environment variables after provisioning manually. Set `PUBLIC_SHOP_SNAPSHOT_SLUGS=disabled` to disable named-namespace discovery.
+
+While the source is healthy, request the existing public endpoint with `?page=1&limit=100`; the deploy workflow attempts this once and normal storefront traffic refreshes the snapshot no more than once per 10 minutes per shop in ordinary operation. The worker stores a public field projection and up to 12 verified small JPEG/PNG/WebP files from exported public media paths, not supplier costs, stock, owner records, or customer data. Missing images use placeholders. Replication does not take payments or queue orders.
+
+Snapshots expire after 48 hours and are not served if live explicitly returns 404/410. For immediate administrative withdrawal, remove the slug from the allowlist and redeploy or delete its `public-shop-v1:<slug>` KV key. Do not treat an outage-time withdrawal as reflected until that action propagates. If the PC is already down when enabling the pilot and no snapshot was previously seeded, no catalogue is invented or served. Verify a healthy seed and an actual controlled origin-off test before claiming outage availability.
