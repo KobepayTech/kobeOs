@@ -63,6 +63,7 @@ variant IDs, public names and size/colour labels, plus optional last-published
 variant prices for display. An explicit empty list means no variants; an
 omitted list means unknown (legacy snapshot or invalid source data). No
 synthetic options, variant SKU, private fields or stock enter the snapshot.
-The photo cache still copies at most the first 12 eligible public media-token
+For Johsport only, a missing cover can fall back to an existing allowlisted
+public gallery photo. The photo cache still copies at most the first 12 eligible public media-token
 URLs, with a 256 KiB limit per photo and content verification. An omitted
 photo is not proof that the original catalogue lacks one.

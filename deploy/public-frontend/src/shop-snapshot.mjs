@@ -132,8 +132,12 @@ export async function refreshSnapshot(env, slug, requestUrl, originResponse, now
   try { payload = JSON.parse(json); } catch { return; }
   const snapshot = projectPublicShop(slug, payload, now);
   if (!snapshot) { await store.delete(key); return; }
-  const publicPaths = new Map(payload.products.slice(0, maxProducts)
-    .filter(row => mediaPath.test(row?.imageUrl || '')).map(row => [row.id, row.imageUrl]));
+  const publicPaths = new Map(payload.products.slice(0, maxProducts).flatMap(row => {
+    if (mediaPath.test(row?.imageUrl || '')) return [[row.id, row.imageUrl]];
+    if (slug !== 'johsport' || !Array.isArray(row?.imageUrls)) return [];
+    const photo = row.imageUrls.slice(0, 12).find(path => typeof path === 'string' && mediaPath.test(path));
+    return photo ? [[row.id, photo]] : [];
+  }));
   // One KV write per refresh, including bounded independently readable photos.
   await Promise.all(snapshot.products.filter(product => publicPaths.has(product.id)).slice(0, 12).map(async product => {
     const imageUrl = await copyPublicPhoto(env, slug, publicPaths.get(product.id), requestUrl);

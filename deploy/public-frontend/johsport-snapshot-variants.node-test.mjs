@@ -38,3 +38,20 @@ test('legacy snapshot remains readable and a real opted-in refresh projects vari
   assert.equal(state.products[0].variants[0].id,'v-blue-m');
   assert.equal(Object.hasOwn(state.products[0],'imageUrl'),false);
 });
+
+test('Johsport accepts only the existing public token path when gallery has no cover', async () => {
+  let state;
+  const requests=[];
+  const path='/api/media-public/abc123tokenABCD';
+  const env={PUBLIC_SHOP_SNAPSHOT_SLUGS:'johsport',PUBLIC_SHOP_SNAPSHOTS:{
+    get:async()=>undefined,put:async(_,value)=>{state=JSON.parse(value);},
+  },API:{fetch:async request=>{
+    requests.push(new URL(request.url).pathname);
+    return new Response(Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0,0),{headers:{'Content-Type':'image/png'}});
+  }}};
+  await refreshSnapshot(env,'johsport','https://johsport.kobeapptz.com/api/store/johsport?limit=100',Response.json(fixture('johsport',[],{
+    imageUrl:'',imageUrls:['https://untrusted.test/private.jpg','/api/media/private',path],
+  })),10000);
+  assert.deepEqual(requests,[path]);
+  assert.match(state.products[0].imageUrl,/^data:image\/png;base64,/);
+});
