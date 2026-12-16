@@ -234,6 +234,14 @@ function isJerseyProduct(product: Product): boolean {
   return /jersey|shirt|kit|retro|national|club/i.test(`${product.name} ${product.category}`);
 }
 
+function isPublicCatalogueProduct(product: Product): boolean {
+  // Bulk-import mistakes in the current Johsport data created active rows
+  // named only after UUIDs, with no price/stock/image. Do not let those
+  // internal placeholders crowd out real sellable products on the public shop.
+  const compactName = product.name.replace(/[()\s-]/g, '');
+  const looksLikeRawId = /^[0-9a-f]{30,}\d*$/i.test(compactName);
+  return !looksLikeRawId;
+}
 
 /* ------------------------------------------------------------------ */
 /*  SLUG PICKER                                                         */
@@ -440,7 +448,8 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   const toggleWishlist = (id: string) =>
     setWishlistIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
-  const catalogueProducts = useMemo(() => data?.publicStore === true ? visiblePublicShopProducts(slug, products) : products, [products, slug, data?.publicStore]);
+  const publicJohsport = data?.publicStore === true && slug === 'johsport';
+  const catalogueProducts = useMemo(() => publicJohsport ? visiblePublicShopProducts(slug, products) : products.filter(isPublicCatalogueProduct), [products, slug, publicJohsport]);
   const wishlistProducts = useMemo(() => catalogueProducts.filter((p) => wishlistIds.includes(p.id)), [catalogueProducts, wishlistIds]);
 
   const rememberCustomer = (profile: StoreCustomerProfile) => {
@@ -925,7 +934,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
       : 'grid-cols-2 md:grid-cols-3';
 
-  const emptyCatalogueCopy = products.length && !catalogueProducts.length ? 'No products available to browse' : 'No products yet';
+  const emptyCatalogueCopy = publicJohsport && products.length && !catalogueProducts.length ? 'No products available to browse' : 'No products yet';
   const fullscreenFeed = !!data?.publicStore && mode === 'feed' && view === 'home';
   return (
     <div className="h-full overflow-auto">
@@ -963,7 +972,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       {/* Live shopping — shows when the shop is live-selling (opt-in per session) */}
       <LiveShoppingBanner slug={slug} onReserve={reserveFromLiveBanner} />
       <ShopChrome
-        {...(modernStore ? { heroProducts: catalogueProducts, accent: settings.primaryColor } : {})}
+        {...(modernStore ? { heroProducts: publicJohsport ? catalogueProducts : products, accent: settings.primaryColor } : {})}
         storeName={settings.storeName}
         tagline={settings.tagline}
         logoUrl={settings.logoUrl}
