@@ -931,8 +931,22 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
       : 'grid-cols-2 md:grid-cols-3';
 
+  const fullscreenFeed = mode === 'feed' && view === 'home';
   return (
     <div className="h-full overflow-auto">
+      {fullscreenFeed ? (
+        <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
+          emptyText={searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}
+          onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart}
+          footer={<>
+            <ShopModePicker mode={mode} onChange={chooseMode} />
+            <button type="button" aria-label={`Shopping bag, ${cartCount} items`}
+              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/35 px-4 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-sky-300"
+              onClick={() => setIsCartOpen(true)}>
+              <ShoppingBag aria-hidden size={17} /> Bag{cartCount ? ` · ${cartCount}` : ''}
+            </button>
+          </>} />
+      ) : <>
       {liveReservation && (
         <div className="bg-gradient-to-r from-fuchsia-700 to-indigo-700 text-white">
           <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
@@ -1060,9 +1074,6 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                     <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
                     <p className="text-sm font-semibold">{searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}</p>
                   </div>
-                ) : mode === 'feed' ? (
-                  <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
-                    onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart} />
                 ) : (
                   <div className={`grid gap-4 ${gridClass}`}>
                     {filteredProducts.map(product => <ShopProductCard key={product.id} product={product}
@@ -1078,6 +1089,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         </ScrollArea>
       </div>
       </ShopChrome>
+      </>}
 
       {/* Product Detail Dialog */}
       <Dialog open={!!selectedProduct} onOpenChange={(open) => { if (!open) { setSelectedProduct(null); setReviewsRequested(false); } }}>
