@@ -11,6 +11,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: false,
       workbox: {
+        navigateFallback: null,
+        clientsClaim: true,
+        skipWaiting: true,
         globPatterns: ['**/*.{js,css,ico,png,svg,woff2}', 'kobe-offline.html'],
         // Precache only versioned static assets and a self-contained offline
         // notice. Do not allow Workbox's app-shell navigation route or its
