@@ -1,3 +1,4 @@
+import { readAfterHoursReference } from './after-hours-request-session';
 import { AfterHoursBuyer, useAfterHoursAvailability, type RequestItem } from './AfterHoursBuyer';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ImageOff, Search } from 'lucide-react';
@@ -27,6 +28,7 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
   const [variant, setVariant] = useState('');
   const [quantity, setQuantity] = useState(1);
   const { base, products: eligible } = useAfterHoursAvailability(slug);
+  const [knownReference, setKnownReference] = useState(() => readAfterHoursReference(slug, base));
   const [selected, setSelected] = useState<SavedProduct | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -56,7 +58,7 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
   if (!snapshot || snapshot.slug !== slug) return fallback;
 
   const openProduct = (product: SavedProduct) => { setVariant(''); setQuantity(1); setSelected(product); };
-  const selectedOptions = selected && !requestLocked ? eligible?.get(selected.id) : undefined;
+  const selectedOptions = selected && !requestLocked && !knownReference ? eligible?.get(selected.id) : undefined;
   const requestsAvailable = !!eligible && snapshot.products.some(product => eligible.has(product.id));
   const lineCount = items.reduce((total, item) => total + item.quantity, 0);
   const empty = query.trim() ? 'No saved products match your search.' : 'No products in the last published catalogue.';
@@ -68,7 +70,8 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
       <button type="button" className={button} aria-pressed={mode === 'grid'} onClick={() => changeMode('grid')}>Grid</button>
       <button type="button" className={button} onClick={() => setSearchOpen(true)}><Search aria-hidden className="mr-1 inline-block h-4 w-4" />Search</button>
     </div>
-    {eligible && lineCount > 0 ? <button type="button" className={button} onClick={() => setRequestOpen(true)}>Review request · {lineCount}</button>
+    {knownReference ? <button type="button" className={button} onClick={() => setRequestOpen(true)}>Track order request</button>
+      : eligible && lineCount > 0 ? <button type="button" className={button} onClick={() => setRequestOpen(true)}>Review request · {lineCount}</button>
       : <button type="button" className="underline" onClick={() => window.location.reload()}>Check if checkout is back</button>}
   </div>;
   return <>
@@ -137,6 +140,6 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
         </div>}
       </DialogContent>}
     </Dialog>
-    {eligible && <AfterHoursBuyer slug={slug} base={base} open={requestOpen} onOpenChange={setRequestOpen} items={items} onLocked={() => setRequestLocked(true)} onUnlocked={() => setRequestLocked(false)} onRemove={item => setItems(current => current.filter(row => row !== item))} />}
+    {(eligible || knownReference) && base && <AfterHoursBuyer slug={slug} base={base} open={requestOpen} onOpenChange={setRequestOpen} items={items} reference={knownReference} onReference={setKnownReference} onLocked={() => setRequestLocked(true)} onUnlocked={() => setRequestLocked(false)} onRemove={item => setItems(current => current.filter(row => row !== item))} />}
   </>;
 }

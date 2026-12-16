@@ -12,6 +12,7 @@ test('explicit readiness permits the same after-hours request and truthful ackno
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith('/api/')) return route.continue();
+    if (url.pathname === '/api/public-shop-snapshot/other') return route.fulfill({json:{slug:'other',name:'Other fixture',publishedAt:Date.now(),products:[]}});
     if (url.pathname === '/api/public-shop-snapshot/johsport') return route.fulfill({ json: {
       slug: 'johsport', name: 'Synthetic Johsport', publishedAt: Date.now(), products: [
         { id: productId, name: 'Fixture jersey', currency: 'TZS', price: 25000, category: 'Sports' },
@@ -41,23 +42,45 @@ test('explicit readiness permits the same after-hours request and truthful ackno
   await page.getByRole('button', { name: /Other jersey/ }).click();
   await expect(page.getByRole('button', { name: 'Add to order request' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: /Fixture jersey/ }).click();
-  await expect(page.getByRole('button', { name: 'Add to order request' })).toBeDisabled();
-  await page.getByRole('combobox', { name: 'Variant' }).selectOption('red-large');
-  await page.getByRole('spinbutton', { name: 'Quantity' }).fill('2');
-  await page.getByRole('button', { name: 'Add to order request' }).click();
-  await page.getByRole('button', { name: /Review request/ }).click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Synthetic Customer');
-  await page.getByRole('textbox', { name: 'Phone' }).fill('+255700000001');
-  await page.getByRole('combobox', { name: 'Fulfillment' }).selectOption('DELIVERY');
-  await page.getByRole('textbox', { name: 'Delivery address' }).fill('Synthetic test address');
+  const fill = async () => {
+    await page.getByRole('button', { name: /Fixture jersey/ }).click();
+    await expect(page.getByRole('button', { name: 'Add to order request' })).toBeDisabled();
+    await page.getByRole('combobox', { name: 'Variant' }).selectOption('red-large');
+    await page.getByRole('spinbutton', { name: 'Quantity' }).fill('2');
+    await page.getByRole('button', { name: 'Add to order request' }).click();
+    await page.getByRole('button', { name: /Review request/ }).click();
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Synthetic Customer');
+    await page.getByRole('textbox', { name: 'Phone' }).fill('+255700000001');
+    await page.getByRole('combobox', { name: 'Fulfillment' }).selectOption('DELIVERY');
+    await page.getByRole('textbox', { name: 'Delivery address' }).fill('Synthetic test address');
+  };
+  await fill();
   await page.getByRole('button', { name: 'Send order request' }).click();
   await expect(page.getByRole('alert')).toContainText('Retry to check the same request');
-  await page.getByRole('button', { name: 'Retry same request' }).click();
+  const pending = await page.evaluate(() => JSON.stringify(sessionStorage));
+  expect(pending).not.toMatch(/Synthetic Customer|255700000001|Synthetic test address|red-large/);
+  await page.reload();
+  await fill();
+  await page.getByRole('textbox', { name: 'Delivery address' }).fill('Different address');
+  await page.getByRole('button', { name: 'Send order request' }).click();
+  await expect(page.getByRole('alert')).toContainText('An earlier request may already have been saved');
+  expect(requests).toHaveLength(1);
+  await page.getByRole('textbox', { name: 'Delivery address' }).fill('Synthetic test address');
+  await page.getByRole('button', { name: 'Send order request' }).click();
   await expect(page.getByText(receipt.reference)).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
   expect(requests[0]).toMatchObject({ fulfillmentMethod: 'DELIVERY', lines: [{ productId, variantId: 'red-large', quantity: 2 }] });
+  const stored = await page.evaluate(() => JSON.stringify(sessionStorage));
+  expect(stored).toContain(receipt.reference);
+  expect(stored).not.toMatch(/Synthetic Customer|255700000001|Synthetic test address|red-large|fingerprint/);
+  await page.reload();
+  await page.getByRole('button', { name: 'Track order request' }).click();
+  await expect(page.getByText(receipt.reference)).toBeVisible();
   await page.getByRole('button', { name: 'Check request status' }).click();
   await expect(page.getByText('Shop acknowledged your request')).toBeVisible();
+  await page.goto('/shop/other?view=grid');
+  await expect(page.getByText('Other fixture · Browse only')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Track order request' })).toHaveCount(0);
+  expect(requests).toHaveLength(2);
 });

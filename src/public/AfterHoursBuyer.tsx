@@ -1,3 +1,4 @@
+import { clearAfterHoursPending, getAfterHoursRequestId, saveAfterHoursReference } from './after-hours-request-session';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { publicApi } from './api';
@@ -42,9 +43,10 @@ export function useAfterHoursAvailability(slug: string) {
   return { base, products: availability?.slug === slug ? availability.products : null };
 }
 
-export function AfterHoursBuyer({ slug, base, open, onOpenChange, items, onRemove, onLocked, onUnlocked }: {
-  slug: string; base: string; open: boolean; onOpenChange: (open: boolean) => void; items: RequestItem[]; onRemove: (item: RequestItem) => void; onLocked: () => void; onUnlocked: () => void;
+export function AfterHoursBuyer({ slug, base, open, onOpenChange, items, onRemove, onLocked, onUnlocked, reference, onReference }: {
+  slug: string; base: string; open: boolean; onOpenChange: (open: boolean) => void; items: RequestItem[]; onRemove: (item: RequestItem) => void; onLocked: () => void; onUnlocked: () => void; reference: string; onReference: (reference: string) => void;
 }) {
+  const submitting = useRef(false);
   const frozen = useRef<RequestPayload | null>(null);
   const [locked, setLocked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,38 +58,50 @@ export function AfterHoursBuyer({ slug, base, open, onOpenChange, items, onRemov
   const [error, setError] = useState('');
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !items.length) return;
-    const payload = frozen.current ?? {
-      requestId: crypto.randomUUID(), customerName, customerPhone, fulfillmentMethod,
+    if (submitting.current || busy || !items.length) return;
+    submitting.current = true;
+    setBusy(true); setError('');
+    const draft = { customerName, customerPhone, fulfillmentMethod,
       ...(fulfillmentMethod === 'DELIVERY' ? { deliveryAddress } : {}),
       lines: items.map(({ title: _title, ...item }) => item),
     };
+    let payload: RequestPayload;
+    try {
+      payload = frozen.current ?? { ...draft, requestId: await getAfterHoursRequestId(slug, base, draft) };
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Safe retries are unavailable.');
+      setBusy(false); submitting.current = false;
+      return;
+    }
     frozen.current = payload;
-    setBusy(true); setError(''); setLocked(true); onLocked();
+    setLocked(true); onLocked();
     try {
       const saved = await requestAfterHoursOrder(slug, payload, base);
       if (typeof saved?.reference !== 'string' || !['PENDING_SHOP_CONFIRMATION', 'SHOP_CONFIRMED'].includes(saved.status) ||
           saved.paymentTaken !== false || saved.stockReserved !== false) throw new Error('Unexpected receipt');
       setReceipt(saved);
+      saveAfterHoursReference(slug, base, saved.reference);
+      onReference(saved.reference);
     } catch (cause) {
       if ((cause as { status?: number } | null)?.status === 400) {
+        clearAfterHoursPending(slug, base);
         frozen.current = null; setLocked(false); onUnlocked();
         setError('The shop rejected these details. Check your phone, delivery address and selected products before trying again.');
       } else setError('We could not confirm the request. Retry to check the same request without sending a new one.');
-    } finally { setBusy(false); }
+    } finally { setBusy(false); submitting.current = false; }
   };
 
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-y-auto bg-slate-900 text-white sm:max-w-md">
-      <DialogTitle>{receipt ? 'Order request received' : 'Request an order'}</DialogTitle>
+      <DialogTitle>{receipt ? 'Order request received' : reference ? 'Track order request' : 'Request an order'}</DialogTitle>
       <DialogDescription className="text-slate-300">The shop will confirm availability and final price. No payment is taken and no stock is reserved.</DialogDescription>
-      {receipt ? <div className="space-y-3">
-        <p role="status">{receipt.status === 'SHOP_CONFIRMED' ? 'Shop acknowledged your request' : 'Waiting for the shop to confirm'}</p>
-        <p className="break-all text-sm">Your reference: <strong>{receipt.reference}</strong></p>
+      {(receipt || reference) ? <div className="space-y-3">
+        {receipt && <p role="status">{receipt.status === 'SHOP_CONFIRMED' ? 'Shop acknowledged your request' : 'Waiting for the shop to confirm'}</p>}
+        <p className="break-all text-sm">Your reference: <strong>{receipt?.reference ?? reference}</strong></p>
         <button type="button" className={action} disabled={busy} onClick={async () => {
           if (busy) return;
           setBusy(true); setError('');
-          try { setReceipt(await checkAfterHoursOrder(receipt.reference, base)); }
+          try { setReceipt(await checkAfterHoursOrder(receipt?.reference ?? reference, base)); }
           catch { setError('Status is unavailable. Keep your reference and try again.'); }
           finally { setBusy(false); }
         }}>Check request status</button>
