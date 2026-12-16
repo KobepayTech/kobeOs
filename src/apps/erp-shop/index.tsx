@@ -1,3 +1,4 @@
+import { visiblePublicShopProducts } from './catalogue-visibility';
 import { OutageShop } from '@/public/OutageShop';
 import { readShopMode, ShopModePicker, StoreDiscover, type ShopMode } from './StoreDiscover';
 import { socialPaymentMessage, type SocialCheckoutPayment } from '../../public/social-checkout-payment';
@@ -233,14 +234,6 @@ function isJerseyProduct(product: Product): boolean {
   return /jersey|shirt|kit|retro|national|club/i.test(`${product.name} ${product.category}`);
 }
 
-function isPublicCatalogueProduct(product: Product): boolean {
-  // Bulk-import mistakes in the current Johsport data created active rows
-  // named only after UUIDs, with no price/stock/image. Do not let those
-  // internal placeholders crowd out real sellable products on the public shop.
-  const compactName = product.name.replace(/[()\s-]/g, '');
-  const looksLikeRawId = /^[0-9a-f]{30,}\d*$/i.test(compactName);
-  return !looksLikeRawId;
-}
 
 /* ------------------------------------------------------------------ */
 /*  SLUG PICKER                                                         */
@@ -447,7 +440,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   const toggleWishlist = (id: string) =>
     setWishlistIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
-  const catalogueProducts = useMemo(() => products.filter(isPublicCatalogueProduct), [products]);
+  const catalogueProducts = useMemo(() => data?.publicStore === true ? visiblePublicShopProducts(slug, products) : products, [products, slug, data?.publicStore]);
   const wishlistProducts = useMemo(() => catalogueProducts.filter((p) => wishlistIds.includes(p.id)), [catalogueProducts, wishlistIds]);
 
   const rememberCustomer = (profile: StoreCustomerProfile) => {
@@ -932,12 +925,13 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
       : 'grid-cols-2 md:grid-cols-3';
 
+  const emptyCatalogueCopy = products.length && !catalogueProducts.length ? 'No products available to browse' : 'No products yet';
   const fullscreenFeed = !!data?.publicStore && mode === 'feed' && view === 'home';
   return (
     <div className="h-full overflow-auto">
       {fullscreenFeed ? (
         <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
-          emptyText={searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}
+          emptyText={searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : emptyCatalogueCopy}
           onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart}
           live={<>
             {liveReservation && <p role="status" className="mb-1 rounded-lg bg-fuchsia-950 px-3 py-2 text-sm font-semibold text-white">
@@ -969,7 +963,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       {/* Live shopping — shows when the shop is live-selling (opt-in per session) */}
       <LiveShoppingBanner slug={slug} onReserve={reserveFromLiveBanner} />
       <ShopChrome
-        {...(modernStore ? { heroProducts: products, accent: settings.primaryColor } : {})}
+        {...(modernStore ? { heroProducts: catalogueProducts, accent: settings.primaryColor } : {})}
         storeName={settings.storeName}
         tagline={settings.tagline}
         logoUrl={settings.logoUrl}
@@ -1080,7 +1074,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                 {filteredProducts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                     <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
-                    <p className="text-sm font-semibold">{searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}</p>
+                    <p className="text-sm font-semibold">{searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : emptyCatalogueCopy}</p>
                   </div>
                 ) : (
                   <div className={`grid gap-4 ${gridClass}`}>

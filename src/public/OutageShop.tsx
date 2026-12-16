@@ -1,3 +1,4 @@
+import { visiblePublicShopProducts } from '@/apps/erp-shop/catalogue-visibility';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ImageOff, Search } from 'lucide-react';
 import { readShopMode, StoreDiscover, type ShopMode } from '@/apps/erp-shop/StoreDiscover';
@@ -27,7 +28,7 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
     fetch(`/api/public-shop-snapshot/${encodeURIComponent(slug)}`, { cache: 'no-store', signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then((result: Snapshot | null) => {
-        if (!controller.signal.aborted && result?.slug === slug && Array.isArray(result.products) && Number.isFinite(result.publishedAt)) setSnapshot(result);
+        if (!controller.signal.aborted && result?.slug === slug && Array.isArray(result.products) && Number.isFinite(result.publishedAt)) setSnapshot({ ...result, products: visiblePublicShopProducts(slug, result.products) });
       })
       .catch(() => {});
     return () => controller.abort();
@@ -48,7 +49,7 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
 
   if (!snapshot || snapshot.slug !== slug) return fallback;
 
-  const empty = query.trim() ? 'No saved products match your search.' : 'No products in the last published catalogue.';
+  const empty = query.trim() ? 'No saved products match your search.' : 'No saved products available to browse.';
   const footer = <div className="grid w-full max-w-xl justify-items-center gap-2 px-1 text-center text-xs sm:text-sm">
     <div><strong>{snapshot.name} · Browse only</strong><br />Live checkout is temporarily unavailable. Prices shown are from the last publication; stock is unconfirmed.</div>
     {query.trim() && <button type="button" className="underline" onClick={() => setQuery('')}>Clear search ({products.length} results)</button>}
