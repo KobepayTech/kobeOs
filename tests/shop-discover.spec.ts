@@ -14,6 +14,7 @@ test('shared storefront switches between swipe and grid without losing its bag',
   const shop = (products = rows) => ({ settings: { id: 'shop', storeName: 'Synthetic Johsport', isPublished: true, domainSlug: 'johsport', template: 'modern' }, products });
   let unavailable = false;
   let empty = false;
+  let live = false;
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -22,6 +23,12 @@ test('shared storefront switches between swipe and grid without losing its bag',
     if (request.method() !== 'GET') return route.abort();
     if (url.pathname.includes('/commerce-public/resolve/')) {
       return route.fulfill({ json: { kind: 'business', id: 'shop', slug: 'johsport', name: 'Synthetic Johsport' } });
+    }
+    if (url.pathname.endsWith('/live-sales/public/johsport')) {
+      return route.fulfill({ json: live ? { live: true, title: 'Synthetic live', products: [{ productId: 'red', code: 'LIVE-RED', name: 'Red jersey', livePrice: 24000, catalogPrice: 25000, stock: 2, currency: 'TZS' }] } : { live: false } });
+    }
+    if (url.pathname.endsWith('/live-sales/public/checkout/synthetic-expired')) {
+      return route.fulfill({ json: { expired: true, status: 'EXPIRED' } });
     }
     if (url.pathname.endsWith('/store/johsport')) {
       return unavailable ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: shop(empty ? [] : rows) });
@@ -51,7 +58,7 @@ test('shared storefront switches between swipe and grid without losing its bag',
     }
     await move('touchEnd');
   } else await page.getByRole('button', { name: 'Next product' }).click();
-  await expect.poll(() => feed.evaluate(element => element.scrollTop)).toBeGreaterThan(300);
+  await expect.poll(() => feed.evaluate(element => element.scrollTop)).toBeGreaterThan(viewport.height - 20);
   await expect(page.getByRole('button', { name: 'Out of stock' })).toBeDisabled();
   await page.getByRole('button', { name: 'Previous product' }).click();
   await expect.poll(() => feed.evaluate(element => element.scrollTop)).toBeLessThan(20);
@@ -64,6 +71,15 @@ test('shared storefront switches between swipe and grid without losing its bag',
   await page.goto('/shop/johsport?view=feed');
   await expect(feed).toBeVisible();
 
+  await expect(page.getByRole('button', { name: 'Shop Live' })).toHaveCount(0);
+  live = true;
+  await page.goto('/shop/johsport?view=feed&live=synthetic-expired');
+  await expect(page.getByRole('alert')).toContainText('This Live reservation has expired');
+  await page.getByRole('button', { name: 'Shop Live' }).click();
+  await expect(page.getByRole('button', { name: 'Add & shop' })).toBeVisible();
+  await page.getByRole('button', { name: 'Minimize Live shopping' }).click();
+  await expect(page.getByRole('button', { name: 'Shop Live' })).toBeVisible();
+  live = false;
   empty = true;
   await page.reload();
   await expect(page.getByText('No products yet')).toBeVisible();

@@ -16,8 +16,8 @@ export function ShopModePicker({ mode, onChange }: { mode: ShopMode; onChange: (
 
 type FeedProduct = { id: string; name: string; category?: string; price: number; currency: string; stock: number; imageUrl?: string | null };
 
-export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, footer, emptyText }: {
-  products: T[]; onOpen: (product: T) => void; onAdd: (product: T) => void; footer: React.ReactNode; emptyText: string;
+export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, footer, emptyText, live }: {
+  products: T[]; onOpen: (product: T) => void; onAdd: (product: T) => void; footer: React.ReactNode; emptyText: string; live?: React.ReactNode;
 }) {
   const feed = useRef<HTMLDivElement>(null);
   const step = (direction: number) => feed.current?.scrollBy({ top: direction * feed.current.clientHeight });
@@ -51,6 +51,9 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onAdd, 
       <button type="button" aria-label="Previous product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(-1)}><ArrowUp aria-hidden size={18} /></button>
       <button type="button" aria-label="Next product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(1)}><ArrowDown aria-hidden size={18} /></button>
     </div>}
+    <div className="pointer-events-none absolute inset-x-2 bottom-[calc(4.65rem+env(safe-area-inset-bottom))] mx-auto max-w-xl [&>*]:pointer-events-auto">
+      {live}
+    </div>
     <div data-discover-bottom className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-2 bg-slate-950/90 px-3 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] text-white backdrop-blur">
       {footer}
     </div>

@@ -12,9 +12,10 @@ import { StoreLiveVideo } from './StoreLiveVideo';
 interface LiveProduct { productId: string; code: string; name: string; livePrice: number; catalogPrice: number; stock: number; currency: string }
 interface LiveResp { live: boolean; title?: string; currency?: string; products?: LiveProduct[]; playbackUrl?: string | null }
 
-export default function LiveShoppingBanner({ slug, onReserve }: { slug: string; onReserve: (p: LiveProduct) => Promise<void> }) {
+export default function LiveShoppingBanner({ slug, onReserve, compact = false }: { slug: string; onReserve: (p: LiveProduct) => Promise<void>; compact?: boolean }) {
   const [data, setData] = useState<LiveResp | null>(null);
   const [open, setOpen] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [reservingCode, setReservingCode] = useState<string | null>(null);
   const [reserveError, setReserveError] = useState<string | null>(null);
 
@@ -36,8 +37,14 @@ export default function LiveShoppingBanner({ slug, onReserve }: { slug: string; 
   const cur = data.currency ?? 'TZS';
   const money = (n: number) => `${cur === 'TZS' ? 'TSh ' : cur === 'CNY' ? '¥' : cur + ' '}${Number(n || 0).toLocaleString()}`;
 
+  if (compact && !expanded) return (
+    <button type="button" onClick={() => setExpanded(true)}
+      className="ml-auto flex min-h-10 items-center gap-2 rounded-full bg-rose-800 px-4 text-sm font-bold text-white">
+      <Radio aria-hidden size={16} /> Shop Live
+    </button>
+  );
   return (
-    <div className="bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white">
+    <div className={`bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white ${compact ? 'max-h-[55dvh] overflow-y-auto rounded-2xl' : ''}`}>
       <div className="max-w-6xl mx-auto px-4 py-2.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-extrabold">
@@ -45,7 +52,7 @@ export default function LiveShoppingBanner({ slug, onReserve }: { slug: string; 
             {data.title && <span className="text-white/80 font-semibold text-sm hidden sm:inline">· {data.title}</span>}
             <span className="text-[11px] font-bold bg-white/20 rounded-full px-2 py-0.5">Live prices</span>
           </div>
-          <button onClick={() => setOpen(false)} className="text-white/70 hover:text-white"><X className="w-4 h-4" /></button>
+          <button aria-label={compact ? "Minimize Live shopping" : "Close Live shopping"} onClick={() => compact ? setExpanded(false) : setOpen(false)} className="text-white/70 hover:text-white"><X className="w-4 h-4" /></button>
         </div>
         {data.playbackUrl && <StoreLiveVideo playbackUrl={data.playbackUrl} />}
         <div className="flex gap-2 overflow-x-auto pb-1 mt-2 -mx-1 px-1">

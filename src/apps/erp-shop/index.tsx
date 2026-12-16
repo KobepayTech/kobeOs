@@ -374,8 +374,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     '';
 
   const [mode, setMode] = useState<ShopMode>(() => {
-    const query = new URLSearchParams(window.location.search);
-    return data?.publicStore || query.has('view') ? readShopMode(window.location.search) : 'grid';
+    return data?.publicStore ? readShopMode(window.location.search) : 'grid';
   });
   const chooseMode = (next: ShopMode) => {
     setMode(next);
@@ -931,13 +930,20 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
       : 'grid-cols-2 md:grid-cols-3';
 
-  const fullscreenFeed = mode === 'feed' && view === 'home';
+  const fullscreenFeed = !!data?.publicStore && mode === 'feed' && view === 'home';
   return (
     <div className="h-full overflow-auto">
       {fullscreenFeed ? (
         <StoreDiscover key={`${slug}:${selectedCategory}:${searchQuery}`} products={filteredProducts}
           emptyText={searchQuery || selectedCategory !== 'All' ? 'No products match these filters' : 'No products yet'}
           onOpen={product => { setReviewsRequested(false); setSelectedProduct(product); }} onAdd={addToCart}
+          live={<>
+            {liveReservation && <p role="status" className="mb-1 rounded-lg bg-fuchsia-950 px-3 py-2 text-sm font-semibold text-white">
+              {liveReservation.platform.toUpperCase()} LIVE reservation added to your cart · {liveReservation.reservationCode}
+            </p>}
+            {liveReservationError && <p role="alert" className="mb-1 rounded-lg bg-amber-900 px-3 py-2 text-xs font-semibold text-white">{liveReservationError}</p>}
+            <LiveShoppingBanner compact slug={slug} onReserve={reserveFromLiveBanner} />
+          </>}
           footer={<>
             <ShopModePicker mode={mode} onChange={chooseMode} />
             <button type="button" aria-label={`Shopping bag, ${cartCount} items`}
@@ -1068,7 +1074,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
           ) : (
             <>
               <section id="store-product-grid" className="scroll-mt-4 px-3 pb-6 sm:px-5">
-                <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>
+                {data?.publicStore && <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>}
                 {filteredProducts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                     <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
