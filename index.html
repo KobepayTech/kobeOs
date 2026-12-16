@@ -23,13 +23,28 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+
     <script>
-      if ('serviceWorker' in navigator) {
+      // A tab open during deployment can still request an old lazy chunk.
+      // Retry once per tab within the guard interval; never spin while offline.
+      window.addEventListener('vite:preloadError', (event) => {
+        if (navigator.onLine === false || !/^https?:$/.test(location.protocol)) return;
+        try {
+          const key = 'kobe-chunk-recovery-at';
+          const now = Date.now();
+          if (now - Number(sessionStorage.getItem(key) || 0) < 60000) return;
+          sessionStorage.setItem(key, String(now));
+          event.preventDefault();
+          location.reload();
+        } catch (_) { /* Storage unavailable: do not risk a reload loop. */ }
+      });
+
+      if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
         window.addEventListener('load', () => {
           let reloadingForUpdate = false;
+          const hadController = Boolean(navigator.serviceWorker.controller);
           navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (reloadingForUpdate) return;
+            if (reloadingForUpdate || !hadController) return;
             reloadingForUpdate = true;
             window.location.reload();
           });
@@ -40,5 +55,6 @@
         });
       }
     </script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
