@@ -57,3 +57,12 @@ While the source is healthy, request the existing public endpoint with `?page=1&
 Snapshots expire after 48 hours and are not served if live explicitly returns 404/410. For immediate administrative withdrawal, remove the slug from the allowlist and redeploy or delete its `public-shop-v1:<slug>` KV key. Do not treat an outage-time withdrawal as reflected until that action propagates. If the PC is already down when enabling the pilot and no snapshot was previously seeded, no catalogue is invented or served. Verify a healthy seed and an actual controlled origin-off test before claiming outage availability.
 
 The outage page copies the actual published POS product name, price and category. It does not rename imports or infer missing metadata. If a listing title looks like a photo filename or UUID, edit the existing product title in the merchant's catalogue and refresh the publication while the source is healthy. For a photo in the outage feed, attach a real cover image served by an accepted public media-token route; confirm the healthy shop API can return it as JPEG, PNG or WebP within 256 KiB. The snapshot copies up to 12 qualifying images (others show a fallback), so a visible live photo is not by itself evidence that the offline copy has that photo. Verify against the updated outage snapshot. Discover, Grid and Search only browse the saved publication; they do not constitute an after-hours order flow.
+
+For the opted-in Johsport snapshot, a product can carry current published
+variant IDs, public names and size/colour labels, plus optional last-published
+variant prices for display. An explicit empty list means no variants; an
+omitted list means unknown (legacy snapshot or invalid source data). No
+synthetic options, variant SKU, private fields or stock enter the snapshot.
+The photo cache still copies at most the first 12 eligible public media-token
+URLs, with a 256 KiB limit per photo and content verification. An omitted
+photo is not proof that the original catalogue lacks one.
