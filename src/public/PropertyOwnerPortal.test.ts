@@ -1,10 +1,19 @@
+import { createElement } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadOwnerPortfolio } from './PropertyOwnerPortal';
+import PropertyOwnerPortal, { loadOwnerPortfolio } from './PropertyOwnerPortal';
 
 vi.mock('@/lib/api', () => ({ accountApiBase: () => 'https://cloud.example.test/api' }));
 
 describe('online property owner access', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  it('renders sign-in without making a portfolio request', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(createElement(PropertyOwnerPortal));
+    expect(screen.getByRole('button', { name:'Sign in' })).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
   it('never reads the portfolio if cloud sign-in fails', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(json({}, 401));
