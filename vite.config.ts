@@ -11,15 +11,20 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: false,
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Serve the cached app shell for any navigation when the network/site is
-        // unreachable (e.g. the store's tunnel is down), instead of failing with
-        // "Failed to fetch https://<slug>.kobeapptz.com/". API calls are excluded
-        // so they still hit the network (and fall back via the app's offline queue).
-        navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        globPatterns: ['**/*.{js,css,ico,png,svg,woff2}', 'kobe-offline.html'],
+        // Precache only versioned static assets and a self-contained offline
+        // notice. Do not allow Workbox's app-shell navigation route or its
+        // precache aliases to serve yesterday's HTML on a healthy connection.
+        importScripts: ['/kobe-sw-maintenance.js'],
         cleanupOutdatedCaches: true,
-        runtimeCaching: [{ urlPattern: /\/api\/(?:health|system\/health)(?:[/?]|$)/, handler: 'NetworkOnly' }, { urlPattern: /^https:\/\/api\./, handler: 'NetworkFirst', options: { cacheName: 'api-cache' } }]
+        runtimeCaching: [
+          {
+            urlPattern: ({ request, url, sameOrigin }) =>
+              sameOrigin && request.mode === 'navigate' && !/^\/api(?:\/|$)/.test(url.pathname),
+            handler: 'NetworkOnly',
+            options: { fetchOptions: { cache: 'no-store' }, precacheFallback: { fallbackURL: '/kobe-offline.html' } },
+          },
+        ]
       },
       manifest: {
         name: 'KobeOS — Business OS',
