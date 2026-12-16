@@ -47,3 +47,13 @@ test('preflight diagnostics do not disclose invalid secret values', () => {
   assert.equal(result.status, 1);
   assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret));
 });
+
+test('shop availability opt-in is scoped, validated and cannot be set through generic secrets', () => {
+  const errors = (patch) => configurationErrors(patch).filter(error => error.includes('KOBE_PENDING_STOREFRONTS') || error.includes('override'));
+  assert.deepEqual(errors({}), []);
+  assert.deepEqual(errors({ KOBE_PENDING_STOREFRONTS: 'johsport,second-approved-shop' }), []);
+  for (const value of ['*','https://shop.example','shop,','shop, other','shop\n','-shop','a'.repeat(64),Array(17).fill('shop').join(',')]) {
+    assert.equal(errors({ KOBE_PENDING_STOREFRONTS: value }).length, 1);
+  }
+  assert.equal(errors({ PRIMARY_API_EXTRA_SECRETS_JSON: '{"KOBE_PENDING_STOREFRONTS":"johsport"}' }).length, 1);
+});

@@ -44,6 +44,7 @@ jobs:
       PRIMARY_API_PROVIDER_ENCRYPTION_KEY: ${{ secrets.PRIMARY_API_PROVIDER_ENCRYPTION_KEY || secrets.PROVIDER_ENCRYPTION_KEY }}
       KOBETECH_SUPER_ADMIN_IDS: ${{ vars.KOBETECH_SUPER_ADMIN_IDS }}
       PALMPESA_API_TOKEN: ${{ secrets.PALMPESA_API_TOKEN }}
+      KOBE_PENDING_STOREFRONTS: ${{ vars.KOBE_PREVIEW_PENDING_STOREFRONTS }}
       PRIMARY_API_EXTRA_SECRETS_JSON: ${{ secrets.PRIMARY_API_EXTRA_SECRETS_JSON }}
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
@@ -166,7 +167,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx wrangler deploy --config wrangler.jsonc --secrets-file "${{ steps.runtime-secrets.outputs.path }}" | tee "$RUNNER_TEMP/kobeos-preview-deploy.log"
+          npx wrangler deploy --config wrangler.jsonc --var "KOBE_PENDING_STOREFRONTS:${KOBE_PENDING_STOREFRONTS:--}" --secrets-file "${{ steps.runtime-secrets.outputs.path }}" | tee "$RUNNER_TEMP/kobeos-preview-deploy.log"
           preview_url="$(grep -Eo 'https://kobeos-primary-api\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/kobeos-preview-deploy.log" | head -n 1)"
           [ -n "$preview_url" ] || { echo "::error::Deployment returned no workers.dev preview URL"; exit 1; }
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
@@ -209,6 +210,7 @@ jobs:
       PRIMARY_API_PROVIDER_ENCRYPTION_KEY: ${{ secrets.PRIMARY_API_PROVIDER_ENCRYPTION_KEY || secrets.PROVIDER_ENCRYPTION_KEY }}
       KOBETECH_SUPER_ADMIN_IDS: ${{ vars.KOBETECH_SUPER_ADMIN_IDS }}
       PALMPESA_API_TOKEN: ${{ secrets.PALMPESA_API_TOKEN }}
+      KOBE_PENDING_STOREFRONTS: ${{ vars.KOBE_PENDING_STOREFRONTS }}
       PRIMARY_API_EXTRA_SECRETS_JSON: ${{ secrets.PRIMARY_API_EXTRA_SECRETS_JSON }}
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
@@ -290,7 +292,7 @@ jobs:
       - name: Deploy production Worker Route
         id: production-deploy
         working-directory: deploy/cloudflare-primary-api
-        run: npx wrangler deploy --config wrangler.production.jsonc --secrets-file "${{ steps.runtime-secrets.outputs.path }}"
+        run: npx wrangler deploy --config wrangler.production.jsonc --var "KOBE_PENDING_STOREFRONTS:${KOBE_PENDING_STOREFRONTS:--}" --secrets-file "${{ steps.runtime-secrets.outputs.path }}"
 
       - name: Verify public production marker
         run: |
