@@ -28,11 +28,34 @@ export class StorefrontRequestsService {
     @InjectRepository(CloudOutboxRecord) private readonly outbox: Repository<CloudOutboxRecord>,
   ) {}
 
-  async submit(slug: string, input: StorefrontRequestInput) {
-    const eligible = (process.env.KOBE_PENDING_STOREFRONTS ?? '').split(',').map(value => value.trim());
+  private publishedShop(slug: string) {
+    const eligible = (process.env.KOBE_PENDING_STOREFRONTS ?? '').split(',').map(value => value.trim().toLowerCase());
     const normalized = slug.trim().toLowerCase();
-    if (!normalized || !eligible.includes(normalized)) throw new NotFoundException('Order requests are not enabled for this shop.');
-    const shop = await this.settings.findOneBy({ domainSlug: normalized, isPublished: true });
+    if (!normalized || !eligible.includes(normalized)) return Promise.resolve(null);
+    return this.settings.findOneBy({ domainSlug: normalized, isPublished: true });
+  }
+
+  async availability(slug: string) {
+    const shop = await this.publishedShop(slug);
+    if (!shop) return { ready: false, products: [] };
+    const rows = await this.products.find({
+      where: { ownerId: shop.ownerId, active: true },
+      select: { id: true, variants: true }, order: { id: 'ASC' }, take: 1000,
+    });
+    return { ready: true, products: rows.map(row => ({
+      productId: row.id,
+      variants: (Array.isArray(row.variants) ? row.variants : [])
+        .filter(variant => variant && typeof variant.id === 'string' && typeof variant.name === 'string')
+        .map(variant => ({
+          id: variant.id, name: variant.name,
+          attributes: Object.fromEntries(Object.entries(variant.attributes || {})
+            .filter(([name, value]) => name.length > 0 && typeof value === 'string')),
+        })),
+    })) };
+  }
+
+  async submit(slug: string, input: StorefrontRequestInput) {
+    const shop = await this.publishedShop(slug);
     if (!shop) throw new NotFoundException('Order requests are not enabled for this shop.');
     const customerName = input.customerName.trim();
     const customerPhone = input.customerPhone.trim();

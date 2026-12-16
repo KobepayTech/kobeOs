@@ -24,6 +24,13 @@ export class StorefrontRequestsController {
   constructor(private readonly requests: StorefrontRequestsService) {}
 
   @Public()
+  @Header('Cache-Control', 'no-store')
+  @Get('availability/:slug')
+  availability(@Param('slug') slug: string) {
+    return this.requests.availability(slug);
+  }
+
+  @Public()
   @Post(':slug')
   submit(@Param('slug') slug: string, @Body() input: StorefrontRequestDto) {
     return this.requests.submit(slug, input);

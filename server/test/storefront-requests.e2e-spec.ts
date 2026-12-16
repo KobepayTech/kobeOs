@@ -28,8 +28,15 @@ describe('after-hours storefront request with no local POS peer', () => {
     const other = await register('night-other');
     const db = app.get(DataSource);
     await db.getRepository(StoreSettings).save({ownerId:owner.id,domainSlug:slug,isPublished:true});
-    const product = await db.getRepository(PosProduct).save({ownerId:owner.id,name:'Synthetic shirt',sku:'TEST-NIGHT',price:1000,stock:0,active:true,variants:[{id:'blue',name:'Blue'}]});
+    const product = await db.getRepository(PosProduct).save({ownerId:owner.id,name:'Synthetic shirt',sku:'TEST-NIGHT',price:1000,stock:0,active:true,variants:[{id:'blue',name:'Blue',attributes:{Colour:'Blue'},stock:50,price:555,sku:'PRIVATE-SKU'}]});
     const route = '/api/storefront-requests';
+    await db.getRepository(PosProduct).save({ownerId:other.id,name:'Other secret item',sku:'OTHER',price:200,stock:5,active:true});
+    expect((await agent().get(`${route}/availability/unknown`).expect(200)).body).toEqual({ready:false,products:[]});
+    await db.getRepository(StoreSettings).update({ownerId:owner.id}, {isPublished:false});
+    expect((await agent().get(`${route}/availability/${slug}`).expect(200)).body).toEqual({ready:false,products:[]});
+    await db.getRepository(StoreSettings).update({ownerId:owner.id}, {isPublished:true});
+    expect((await agent().get(`${route}/availability/${slug}`).expect('Cache-Control','no-store').expect(200)).body)
+      .toEqual({ready:true,products:[{productId:product.id,variants:[{id:'blue',name:'Blue',attributes:{Colour:'Blue'}}]}]});
     const body = {requestId:randomUUID(),customerName:'Synthetic buyer',customerPhone:'0700000000',fulfillmentMethod:'DELIVERY',deliveryAddress:'Synthetic address',lines:[{productId:product.id,variantId:'blue',quantity:1}]};
     const submit = () => agent().post(`${route}/${slug}`).send(body).expect(201);
     await agent().post(`${route}/${slug}`).send({...body,requestId:randomUUID(),lines:[{productId:product.id,variantId:'wrong',quantity:1}]}).expect(400);
