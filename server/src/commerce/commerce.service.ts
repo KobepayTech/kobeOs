@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { DataSource, EntityManager, In, LessThanOrEqual, Repository } from 'typeorm';
 import sharp from 'sharp';
+import { optimizePhoto } from '../media/optimize-photo';
 import { AiService } from '../ai/ai.service';
 import { PosProduct } from '../pos/pos.entity';
 import { Property, PropertyUnit } from '../property/property.entity';
@@ -582,19 +583,20 @@ export class CommerceService implements OnModuleInit {
     try { vision = await this.ai.describeProductImage(file.buffer.toString('base64')); } catch { /* Offline caption extraction remains available. */ }
     const effective = { ...input, name: input.name?.trim() || vision.name || '', category: input.category?.trim() || vision.category || '', caption: input.caption?.trim() || vision.description || '' };
     const crops = panelCrops(input.panelCount ?? 1); const products: PosProduct[] = [];
+    const original = crops.length > 1 ? await optimizePhoto({ ...file, size: file.buffer.length }) : null;
     for (let i = 0; i < crops.length; i += 1) {
       const crop = crops[i]; const left = Math.min(width - 1, Math.max(0, Math.floor(crop.left * width))); const top = Math.min(height - 1, Math.max(0, Math.floor(crop.top * height)));
       const cropWidth = Math.max(1, Math.min(width - left, Math.round(crop.width * width))); const cropHeight = Math.max(1, Math.min(height - top, Math.round(crop.height * height)));
-      const binary = await sharp(file.buffer).extract({ left, top, width: cropWidth, height: cropHeight }).rotate().webp({ quality: 88 }).toBuffer();
+      const binary = await sharp(file.buffer).extract({ left, top, width: cropWidth, height: cropHeight }).rotate().resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
       const token = randomBytes(24).toString('base64url'); const imageUrl = `/api/commerce-public/media/${token}`;
       const fallbackName = file.originalname.replace(/\.[^.]+$/, '');
       const result = await this.quickAddForBusiness(business, { ...effective, name: (effective.name || fallbackName) + (crops.length > 1 ? ` ${i + 1}` : ''), imageUrl, panelCount: 1 }, actorOwnerId);
       const product = result.products[0]; products.push(product);
       const media = await this.repo(CommerceProductMedia).findOne({ where: { productId: product.id } });
       if (media) { media.publicToken = token; media.mimeType = 'image/webp'; media.contentBinary = binary; media.crop = crop; media.url = imageUrl; await this.repo(CommerceProductMedia).save(media); }
-      if (crops.length > 1) {
+      if (original) {
         const originalToken = randomBytes(24).toString('base64url'); const originalUrl = `/api/commerce-public/media/${originalToken}`;
-        await this.repo(CommerceProductMedia).save(this.repo(CommerceProductMedia).create({ productId: product.id, url: originalUrl, kind: 'IMAGE', sortOrder: 1, crop: { isOriginal: 1 }, publicToken: originalToken, mimeType: file.mimetype, contentBinary: file.buffer }));
+        await this.repo(CommerceProductMedia).save(this.repo(CommerceProductMedia).create({ productId: product.id, url: originalUrl, kind: 'IMAGE', sortOrder: 1, crop: { isOriginal: 1 }, publicToken: originalToken, mimeType: original.mimetype, contentBinary: original.buffer }));
         product.imageUrls = [imageUrl, originalUrl];
       }
       const extracted = product.customData?.extracted as Record<string, unknown> | undefined;
@@ -615,7 +617,7 @@ export class CommerceService implements OnModuleInit {
     const product = first.products[0];
     for (let i = 1; i < files.length; i += 1) {
       const file = files[i]; const token = randomBytes(24).toString('base64url'); const url = `/api/commerce-public/media/${token}`;
-      const binary = await sharp(file.buffer).rotate().webp({ quality: 88 }).toBuffer();
+      const binary = await sharp(file.buffer).rotate().resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
       await this.repo(CommerceProductMedia).save(this.repo(CommerceProductMedia).create({ productId: product.id, url, kind: 'IMAGE', sortOrder: i, crop: {}, publicToken: token, mimeType: 'image/webp', contentBinary: binary }));
       product.imageUrls = [...product.imageUrls, url];
     }
@@ -641,7 +643,7 @@ export class CommerceService implements OnModuleInit {
     const existing = await this.repo(VehicleMedia).count({ where: { vehicleId } });
     let sortOrder = existing;
     for (const file of files) {
-      const binary = await sharp(file.buffer).rotate().webp({ quality: 88 }).toBuffer();
+      const binary = await sharp(file.buffer).rotate().resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
       const token = randomBytes(24).toString('base64url');
       await this.repo(VehicleMedia).save(this.repo(VehicleMedia).create({ vehicleId, url: `/api/commerce-public/media/${token}`, kind: 'IMAGE', sortOrder: sortOrder++, publicToken: token, mimeType: 'image/webp', contentBinary: binary }));
     }

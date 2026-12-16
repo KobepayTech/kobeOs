@@ -2,11 +2,13 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { assetUrl, uploadFile } from '@/lib/api';
 import { action, field, retailApi, tile } from './ShopPanels';
 
-type Product = { id: string; name: string; sku: string; imageUrl?: string | null };
+type Product = { id: string; name: string; sku: string; active: boolean; imageUrl?: string | null };
 type Uploaded = { id: string; imageUrl: string };
 
 export default function ProductPhotos({ slug, storeUrl }: { slug: string; storeUrl: string }) {
   const [products, setProducts] = useState<Product[]>([]);
+  const [draftName, setDraftName] = useState('');
+  const [draftPrice, setDraftPrice] = useState('');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -34,6 +36,34 @@ export default function ProductPhotos({ slug, storeUrl }: { slug: string; storeU
     return () => { window.clearTimeout(timer); abort.abort(); };
   }, [slug, search, retry]);
 
+  const createDraft = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const item = await retailApi<Product>('/catalogue-items', slug, {
+        method: 'POST', body: JSON.stringify({ name: draftName, price: Number(draftPrice) }),
+      });
+      setProducts(rows => [item, ...rows.filter(row => row.id !== item.id)]);
+      setSelectedId(item.id); setSearch(''); setDraftName(''); setDraftPrice('');
+      setNotice('Draft created. Add a photo, then publish when ready.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create the draft.'); }
+    finally { setBusy(false); }
+  };
+
+  const publish = async () => {
+    if (busy || !selected || selected.active) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const item = await retailApi<{ id: string; active: boolean }>(
+        `/catalogue-items/${encodeURIComponent(selected.id)}/publish`, slug, { method: 'POST' },
+      );
+      setProducts(rows => rows.map(row => row.id === item.id ? { ...row, active: item.active } : row));
+      setNotice('Item published. It will appear if your shop is published. Stock is still managed in KobeOS.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not publish this item.'); }
+    finally { setBusy(false); }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selected || !file || busy || loadState !== 'ready') return;
@@ -57,7 +87,16 @@ export default function ProductPhotos({ slug, storeUrl }: { slug: string; storeU
   };
 
   return <section className={`${tile} max-w-3xl`}>
-    <h2 className="text-xl font-bold">Upload product photos</h2>
+    <h2 className="text-xl font-bold">Shop catalogue</h2>
+    <p className="mt-2 text-sm text-slate-600">Photos are compressed before storage. Free upload limit: 1 GB per account.</p>
+    <form className="mt-4 grid gap-3 rounded-xl border p-4" onSubmit={createDraft}>
+      <h3 className="font-semibold">Add an item to your catalogue</h3>
+      <label className="grid gap-1 text-sm">Product name
+        <input className={field} value={draftName} onChange={e => setDraftName(e.target.value)} maxLength={120} required /></label>
+      <label className="grid gap-1 text-sm">Price (TZS)
+        <input className={field} type="number" min="1" max="1000000000" step="0.01" value={draftPrice} onChange={e => setDraftPrice(e.target.value)} required /></label>
+      <button className={action} disabled={busy}>Create catalogue draft</button>
+    </form>
     <p className="mt-2 text-sm text-slate-600">Choose an existing product and upload its new cover photo. Previous photos stay in the gallery. Product prices and stock do not change.</p>
     <form className="mt-6 grid gap-4" onSubmit={submit}>
       <label className="grid gap-1 text-sm font-semibold">Search by product or SKU
@@ -67,15 +106,16 @@ export default function ProductPhotos({ slug, storeUrl }: { slug: string; storeU
       </label>
       {loadState === 'loading' && <p role="status" className="text-sm">Loading products…</p>}
       {loadState === 'error' && <div role="alert" className="text-sm">Unable to load products. <button className="underline" type="button" onClick={() => setRetry(n => n + 1)}>Retry</button></div>}
-      {loadState === 'ready' && products.length === 0 && <p className="text-sm text-slate-600">No matching active products. Add products in KobeOS first.</p>}
+      {loadState === 'ready' && products.length === 0 && <p className="text-sm text-slate-600">No matching products. Create a draft above or add products in KobeOS first.</p>}
       {loadState === 'ready' && products.length > 0 && <label className="grid gap-1 text-sm font-semibold">Product
         <select className={field} value={selectedId} disabled={busy} onChange={event => {
           setSelectedId(event.target.value); setFile(null); resetFileInput(key => key + 1); setError(''); setNotice('');
         }}>
           <option value="">Choose a product</option>
-          {products.map(product => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}
+          {products.map(product => <option key={product.id} value={product.id}>{product.name}{product.active ? '' : ' (draft)'} · {product.sku}</option>)}
         </select>
       </label>}
+      {selected && !selected.active && <button className={action} type="button" disabled={busy} onClick={() => void publish()}>Publish item</button>}
       {selected?.imageUrl && <img className="h-24 w-24 rounded-lg border bg-slate-100 object-cover" src={assetUrl(selected.imageUrl)} alt={`${selected.name} cover photo`} />}
       <label className="grid gap-1 text-sm font-semibold">Product photo
         <span className="text-xs font-normal text-slate-600">JPEG, PNG or WebP, up to 10 MB.</span>
