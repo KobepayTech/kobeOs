@@ -31,7 +31,8 @@ test('old shop link browses a public snapshot without ordering during API outage
   await expect(page.getByText(/Live checkout is temporarily unavailable/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Add to cart|Out of stock/ })).toHaveCount(0);
   await expect(page.locator('img[src^="data:image/png"]')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Next product' }).click();
+  await page.getByRole('region', { name: 'Swipe to discover products' }).focus();
+  await page.keyboard.press('ArrowDown');
   await expect.poll(() => page.getByRole('region', { name: 'Swipe to discover products' }).evaluate(el => el.scrollTop)).toBeGreaterThan(800);
 
   await page.getByRole('button', { name: 'Grid', exact: true }).click();

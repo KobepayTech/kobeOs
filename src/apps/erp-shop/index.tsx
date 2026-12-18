@@ -971,8 +971,8 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
             {liveReservationError && <p role="alert" className="mb-1 rounded-lg bg-amber-900 px-3 py-2 text-xs font-semibold text-white">{liveReservationError}</p>}
             <LiveShoppingBanner compact slug={slug} onReserve={reserveFromLiveBanner} />
           </>}
-          footer={<div className="flex items-center gap-2"><ShopModePicker mode={mode} onChange={chooseMode} />
-            {publicJohsport ? <button type="button" className="min-h-10 rounded-full border border-white/40 px-4 text-sm font-semibold" onClick={() => setBuyerSearchOpen(true)}>Search</button>
+          footer={<div className="flex min-w-0 flex-wrap items-center justify-center gap-1.5"><ShopModePicker mode={mode} onChange={chooseMode} />
+            {publicJohsport ? <button type="button" className="min-h-10 rounded-full px-2.5 text-sm font-semibold hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white" onClick={() => setBuyerSearchOpen(true)}>Search</button>
               : <button type="button" aria-label={`Shopping bag, ${cartCount} items`} className="min-h-10 rounded-full border border-white/40 px-4 text-sm font-semibold" onClick={() => setIsCartOpen(true)}>Bag · {cartCount}</button>}</div>
           } />
       ) : <>

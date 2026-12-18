@@ -53,15 +53,17 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
   if (!snapshot || snapshot.slug !== slug) return fallback;
 
   const empty = query.trim() ? 'No saved products match your search.' : 'No saved products available to browse.';
-  const footer = <div className="grid w-full max-w-xl justify-items-center gap-2 px-1 text-center text-xs sm:text-sm">
-    <div><strong>{snapshot.name} · Browse only</strong><br />Live checkout is temporarily unavailable. Prices shown are from the last publication; stock is unconfirmed.</div>
+  const footer = <div className="grid w-full min-w-0 max-w-xl justify-items-center gap-2 px-1 text-center text-xs sm:text-sm">
+    <div className="min-w-0 [overflow-wrap:anywhere]"><strong>{snapshot.name} · Browse only</strong>
+      <span className="sr-only"> Live checkout is temporarily unavailable. Stock and prices are not live.</span>
+      <button type="button" aria-label="Check if checkout is back" className="ml-2 min-h-8 underline" onClick={() => window.location.reload()}>Retry</button>
+    </div>
     {query.trim() && <button type="button" className="underline" onClick={() => setQuery('')}>Clear search ({products.length} results)</button>}
     <div role="group" aria-label="Browse options" className="flex flex-wrap justify-center gap-2">
       <button type="button" className={button} aria-pressed={mode === 'feed'} onClick={() => changeMode('feed')}>Discover</button>
       <button type="button" className={button} aria-pressed={mode === 'grid'} onClick={() => changeMode('grid')}>Grid</button>
       <button type="button" className={button} onClick={() => setSearchOpen(true)}><Search aria-hidden className="mr-1 inline-block h-4 w-4" />Search</button>
     </div>
-    <button type="button" className="underline" onClick={() => window.location.reload()}>Check if checkout is back</button>
   </div>;
   const pilot = slug === 'johsport';
   const cartControl = pilot && <TopShopCart count={buyer.bag.reduce((n, item) => n + item.quantity, 0)} onOpen={() => setCartOpen(true)} />;

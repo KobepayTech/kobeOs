@@ -62,7 +62,8 @@ test('shared storefront switches between swipe and grid without losing its bag',
   await page.getByRole('button', { name: 'Buy Blue jersey' }).click();
   await expect(page.getByRole('button', { name: 'Add to cart', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Previous product' }).click();
+  if (mobile) { await feed.focus(); await page.keyboard.press('ArrowUp'); }
+  else await page.getByRole('button', { name: 'Previous product' }).click();
   await expect.poll(() => feed.evaluate(element => element.scrollTop)).toBeLessThan(20);
   await page.getByRole('button', { name: 'Buy Red jersey' }).click();
   await page.getByRole('button', { name: 'Add to cart', exact: true }).click();
