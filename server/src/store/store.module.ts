@@ -3,6 +3,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { StoreSettings } from '../store-settings/store-settings.entity';
 import { PosOrder, PosOrderItem, PosProduct } from '../pos/pos.entity';
 import { WarehousePickTicket } from '../warehouse/pick-ticket.entity';
+import { StoreGalleryPhoto } from './gallery-photo.entity';
+import { StoreGalleryController } from './store-gallery.controller';
 import { StoreService } from './store.service';
 import { ProductReview } from './product-review.entity';
 import { StoreController, StoreReviewsController } from './store.controller';
@@ -16,7 +18,7 @@ import { LiveComment, LivePin, LiveSession } from '../live-sales/live-sale.entit
 @Module({
   imports: [
     TypeOrmModule.forFeature([
-      StoreSettings, PosProduct, PosOrder, PosOrderItem, WarehousePickTicket, ProductReview,
+      StoreSettings, StoreGalleryPhoto, PosProduct, PosOrder, PosOrderItem, WarehousePickTicket, ProductReview,
       Coupon, LoyaltyCustomer, LoyaltyPointsEntry,
       LiveComment, LivePin, LiveSession,
     ]),
@@ -24,7 +26,7 @@ import { LiveComment, LivePin, LiveSession } from '../live-sales/live-sale.entit
     CreditModule,
   ],
   providers: [StoreService],
-  controllers: [StoreController, StoreReviewsController],
+  controllers: [StoreController, StoreReviewsController, StoreGalleryController],
   exports: [StoreService],
 })
 export class StoreModule implements NestModule {
