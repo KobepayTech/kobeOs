@@ -65,7 +65,7 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, 
         const y = touch.clientY - start.y;
         if (Math.abs(x) > 55 && Math.abs(x) > Math.abs(y) * 1.5) changeCategory(x < 0 ? 1 : -1);
       }}
-      className="h-full touch-pan-y snap-y snap-mandatory overflow-x-hidden overflow-y-auto overscroll-y-contain bg-slate-950 text-white [scrollbar-width:none] focus-visible:outline focus-visible:outline-sky-400">
+      className="h-full [touch-action:pan-y_pinch-zoom] snap-y snap-mandatory overflow-x-hidden overflow-y-auto overscroll-y-contain bg-slate-950 text-white [scrollbar-width:none] focus-visible:outline focus-visible:outline-sky-400">
       {visible.length === 0 && <p className="grid h-full place-items-center px-6 text-center text-slate-300">{emptyText}</p>}
       {visible.map((product, index) => <article key={product.id} aria-label={product.name}
         className="relative isolate flex h-full snap-start snap-always items-end overflow-hidden">
@@ -101,7 +101,7 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, 
       <button type="button" aria-label="Next product" className="grid h-10 w-10 place-items-center rounded-full bg-black/80 text-white" onClick={() => step(1)}><ArrowDown aria-hidden size={18} /></button>
     </div>}
     {header}
-    <div ref={controls} data-discover-bottom className="absolute inset-x-0 bottom-0 grid min-w-0 justify-items-stretch gap-1.5 bg-slate-950/95 pl-[max(.6rem,env(safe-area-inset-left))] pr-[max(.6rem,env(safe-area-inset-right))] pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom))] text-white backdrop-blur">
+    <div ref={controls} data-discover-bottom className="touch-manipulation absolute inset-x-0 bottom-0 grid min-w-0 justify-items-stretch gap-1.5 bg-slate-950/95 pl-[max(.6rem,env(safe-area-inset-left))] pr-[max(.6rem,env(safe-area-inset-right))] pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom))] text-white backdrop-blur">
       {live && <div className="mx-auto w-full min-w-0 max-w-xl empty:hidden">{live}</div>}
       <div className="mx-auto flex w-full min-w-0 max-w-xl flex-wrap items-center justify-center gap-1.5">
         {footer}
@@ -109,7 +109,7 @@ export function StoreDiscover<T extends FeedProduct>({ products, onOpen, onBuy, 
           <DialogTrigger asChild><button type="button" className="flex min-h-10 items-center gap-1 rounded-full px-2.5 text-sm font-semibold hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white">
             <Layers3 aria-hidden size={16} /> Categories
           </button></DialogTrigger>
-          <DialogContent className="max-h-[min(85dvh,34rem)] min-w-0 overflow-x-hidden overflow-y-auto bg-slate-900 text-white sm:max-w-md">
+          <DialogContent className="max-h-[min(85dvh,34rem)] touch-manipulation min-w-0 overflow-x-hidden overflow-y-auto bg-slate-900 text-white sm:max-w-md">
             <DialogTitle>Categories</DialogTitle>
             <DialogDescription className="text-slate-300">Choose a category, or swipe sideways in Discover.</DialogDescription>
             <ul className="min-w-0 space-y-1.5">
