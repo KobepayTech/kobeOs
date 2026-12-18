@@ -1,10 +1,11 @@
+import { JohsportPhotos } from './JohsportPhotos';
 import { useRef } from 'react';
 import { BuySelection, SavedShopCart, TopShopCart, useShopBuyer, type ShopVariant } from './ShopBuyer';
 import { visiblePublicShopProducts } from './catalogue-visibility';
 import { OutageShop } from '@/public/OutageShop';
 import { readShopMode, ShopModePicker, StoreDiscover, type ShopMode } from './StoreDiscover';
 import { socialPaymentMessage, type SocialCheckoutPayment } from '../../public/social-checkout-payment';
-import { assetUrl } from '@/lib/api';
+import { ApiError, assetUrl } from '@/lib/api';
 import { useState, useMemo, useEffect } from 'react';
 import {
   ShoppingBag, Search, Plus, Minus, Trash2, Package,
@@ -406,6 +407,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [reviewsRequested, setReviewsRequested] = useState(false);
   const [isCheckout, setIsCheckout] = useState(false);
+  const checkoutInFlight = useRef(false);
   const [isSignupOpen, setIsSignupOpen] = useState(false);
   const [signupForm, setSignupForm] = useState({ name: '', phone: '' });
   const [signupBusy, setSignupBusy] = useState(false);
@@ -812,7 +814,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
 
   const fulfillmentLocation = (fulfillmentMethod === 'PICKUP' ? pickupLocation : checkoutForm.address).trim();
   const handlePlaceOrder = async () => {
-    if (!checkoutForm.name || !checkoutForm.phone || !fulfillmentLocation) return;
+    if (checkoutInFlight.current || !checkoutForm.name.trim() || !checkoutForm.phone.trim() || !fulfillmentLocation) return;
     if (publicJohsport && cart.some(({ product }) => !Array.isArray(product.variants) || product.variants.length > 0)) {
       setOrderError('These product options cannot be submitted through this checkout. No order was sent.');
       return;
@@ -820,6 +822,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
     if (!slug || cart.length === 0) return;
     setOrderError(null);
     setLoyaltyMessage(null);
+    checkoutInFlight.current = true;
     setPlacingOrder(true);
     // Map UI payment method codes to POS service's vocabulary.
     const paymentMethod =
@@ -857,9 +860,14 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       }>(`/store/${slug}/orders`, {
         method: 'POST',
         auth: false,
+        offlineFallback: false,
         body: JSON.stringify(orderDto),
       });
-      setOrderNumber(sale.orderNumber ?? orderDto.orderNumber);
+      if (typeof sale?.orderNumber !== 'string' || !sale.orderNumber.trim()) {
+        setOrderError(`No order confirmation received. Your cart is still saved. Check Track Your Order with reference ${orderDto.orderNumber} before trying again.`);
+        return;
+      }
+      setOrderNumber(sale.orderNumber);
       setOrderReceipt(sale.receipt?.text ?? null);
       if (sale.paymentState) {
         setCheckoutPayment({ orderNumber: sale.orderNumber, paymentState: sale.paymentState, amount: sale.amount ?? cartTotal, currency: sale.currency ?? 'TZS' });
@@ -900,11 +908,15 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
         } catch { /* embedded webview may reject history updates */ }
       }
     } catch (err) {
-      setOrderError(err instanceof Error ? err.message : 'Order could not be placed. Try again.');
+      const rejected = err instanceof ApiError && err.status >= 400 && err.status < 500;
+      setOrderError(rejected ? err.message :
+        `We couldn’t confirm this order. Your cart is still saved. Check Track Your Order with reference ${orderDto.orderNumber} before trying again.`);
     } finally {
+      checkoutInFlight.current = false;
       setPlacingOrder(false);
     }
   };
+
 
   if (!slug) return <SlugPicker onSelect={setSlug} />;
 
@@ -963,7 +975,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
           compact onBuy={publicJohsport ? setBuyerProduct : undefined} onLike={publicJohsport ? product => buyer.toggleLike(product.id) : undefined} likes={buyer.likes}
           onOpen={!publicJohsport ? product => { setReviewsRequested(false); setSelectedProduct(product); } : undefined}
           onAdd={!publicJohsport ? addToCart : undefined}
-          header={publicJohsport && <TopShopCart count={publicCartCount} onOpen={() => setBuyerCartOpen(true)} />}
+          header={publicJohsport && <><JohsportPhotos overlay /><TopShopCart count={publicCartCount} onOpen={() => setBuyerCartOpen(true)} /></>}
           live={<>
             {liveReservation && <p role="status" className="mb-1 rounded-lg bg-fuchsia-950 px-3 py-2 text-sm font-semibold text-white">
               {liveReservation.platform.toUpperCase()} LIVE reservation added to your cart · {liveReservation.reservationCode}
@@ -1097,7 +1109,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
           ) : (
             <>
               <section id="store-product-grid" className="scroll-mt-4 px-3 pb-6 sm:px-5">
-                {!!data?.publicStore && <div className="py-4"><ShopModePicker mode={mode} onChange={chooseMode} /></div>}
+                {!!data?.publicStore && <div className="flex flex-wrap items-center justify-center gap-2 py-4"><ShopModePicker mode={mode} onChange={chooseMode} />{publicJohsport && <JohsportPhotos />}</div>}
                 {filteredProducts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                     <ShoppingBag aria-hidden className="mb-2 h-8 w-8 opacity-40" />
@@ -1296,7 +1308,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       </Dialog>
 
       {/* Checkout Dialog */}
-      <Dialog open={isCheckout} onOpenChange={setIsCheckout}>
+      <Dialog open={isCheckout} onOpenChange={open => { if (!checkoutInFlight.current) setIsCheckout(open); }}>
         <DialogContent className={`${modernStore ? 'sf-dialog ' : ''}bg-slate-900 border-slate-700 text-white max-w-md max-h-[90vh] overflow-y-auto`}>
           <DialogHeader><DialogTitle>Checkout</DialogTitle></DialogHeader>
           <div className="space-y-4">
@@ -1305,8 +1317,8 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                 This complete basket is attributed to {liveReservation.platform} Live · {liveReservation.sessionTitle}.
               </div>
             )}
-            <Input placeholder="Full Name" value={checkoutForm.name} onChange={(e) => setCheckoutForm({ ...checkoutForm, name: e.target.value })} className="bg-white/10 border-white/20 text-white" />
-            <Input placeholder="Phone Number" value={checkoutForm.phone} onChange={(e) => setCheckoutForm({ ...checkoutForm, phone: e.target.value })} className="bg-white/10 border-white/20 text-white" />
+            <Input placeholder="Full Name" value={checkoutForm.name} onChange={(e) => setCheckoutForm({ ...checkoutForm, name: e.target.value })} className="bg-white/10 border-white/20 text-white text-base" />
+            <Input placeholder="Phone Number" value={checkoutForm.phone} onChange={(e) => setCheckoutForm({ ...checkoutForm, phone: e.target.value })} className="bg-white/10 border-white/20 text-white text-base" />
             <fieldset className="space-y-2 text-sm">
               <legend className="text-slate-400 mb-1">Pickup or delivery</legend>
               <div className="flex gap-4">
@@ -1314,10 +1326,10 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
                 <label className="flex gap-2"><input type="radio" name="fulfillment" checked={fulfillmentMethod === 'PICKUP'} onChange={() => setFulfillmentMethod('PICKUP')} /> Pickup</label>
               </div>
               {fulfillmentMethod === 'PICKUP'
-                ? <Input aria-label="Preferred pickup location" placeholder="Preferred pickup location" maxLength={500} value={pickupLocation} onChange={(e) => setPickupLocation(e.target.value)} className="bg-white/10 border-white/20 text-white" />
-                : <Input aria-label="Delivery address" placeholder="Delivery address" maxLength={500} value={checkoutForm.address} onChange={(e) => setCheckoutForm({ ...checkoutForm, address: e.target.value })} className="bg-white/10 border-white/20 text-white" />}
+                ? <Input aria-label="Preferred pickup location" placeholder="Preferred pickup location" maxLength={500} value={pickupLocation} onChange={(e) => setPickupLocation(e.target.value)} className="bg-white/10 border-white/20 text-white text-base" />
+                : <Input aria-label="Delivery address" placeholder="Delivery address" maxLength={500} value={checkoutForm.address} onChange={(e) => setCheckoutForm({ ...checkoutForm, address: e.target.value })} className="bg-white/10 border-white/20 text-white text-base" />}
             </fieldset>
-            <Input placeholder="Coupon code (optional)" value={couponCode} onChange={(e) => setCouponCode(e.target.value)} className="bg-white/10 border-white/20 text-white" />
+            <Input placeholder="Coupon code (optional)" value={couponCode} onChange={(e) => setCouponCode(e.target.value)} className="bg-white/10 border-white/20 text-white text-base" />
             {customerProfile?.couponCode && couponCode === customerProfile.couponCode && (
               <div className="flex items-center gap-2 text-xs text-emerald-300 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" /> Your available 15% member coupon was entered automatically.
@@ -1413,11 +1425,11 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
               {orderDiscount && orderDiscount.discountAmount > 0 && (
                 <div className="text-xs text-emerald-300 mt-1">Discount applied: {formatPrice(orderDiscount.discountAmount, products[0]?.currency ?? 'TZS')}</div>
               )}
-              {orderError && <div className="text-xs text-red-300 mt-2">{orderError}</div>}
+              {orderError && <div role="alert" className="text-sm text-red-300 mt-2">{orderError}</div>}
             </div>
             <Button
               onClick={handlePlaceOrder}
-              disabled={!checkoutForm.name || !checkoutForm.phone || !fulfillmentLocation || placingOrder || (checkoutForm.paymentMethod === 'bnpl' && bnplEligibility?.eligible === false)}
+              disabled={!checkoutForm.name.trim() || !checkoutForm.phone.trim() || !fulfillmentLocation || placingOrder || (checkoutForm.paymentMethod === 'bnpl' && bnplEligibility?.eligible === false)}
               className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-50"
             >
               {placingOrder && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
