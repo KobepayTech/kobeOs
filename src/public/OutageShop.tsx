@@ -1,3 +1,4 @@
+import { JohsportPhotos } from '@/apps/erp-shop/JohsportPhotos';
 import { BuySelection, SavedShopCart, TopShopCart, useShopBuyer, type ShopVariant } from '@/apps/erp-shop/ShopBuyer';
 import { visiblePublicShopProducts } from '@/apps/erp-shop/catalogue-visibility';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -66,13 +67,13 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
     </div>
   </div>;
   const pilot = slug === 'johsport';
-  const cartControl = pilot && <TopShopCart count={buyer.bag.reduce((n, item) => n + item.quantity, 0)} onOpen={() => setCartOpen(true)} />;
+  const shopControls = pilot && <><JohsportPhotos overlay /><TopShopCart count={buyer.bag.reduce((n, item) => n + item.quantity, 0)} onOpen={() => setCartOpen(true)} /></>;
   return <>
     {mode === 'feed' ? (
-      <StoreDiscover key={query} products={products} emptyText={empty} onBuy={pilot ? setSelected : undefined} onOpen={pilot ? undefined : setSelected} onLike={pilot ? product => buyer.toggleLike(product.id) : undefined} likes={buyer.likes} header={cartControl} footer={footer} />
+      <StoreDiscover key={query} products={products} emptyText={empty} onBuy={pilot ? setSelected : undefined} onOpen={pilot ? undefined : setSelected} onLike={pilot ? product => buyer.toggleLike(product.id) : undefined} likes={buyer.likes} header={shopControls} footer={footer} />
     ) : (
       <div className="fixed inset-x-0 top-0 z-30 h-dvh overflow-hidden bg-slate-950 text-white">
-        {cartControl}
+        {shopControls}
         <section aria-label="Saved product grid" className="h-full overflow-y-auto px-3 pt-16 pb-[calc(13rem+env(safe-area-inset-bottom))] sm:px-6">
           {products.length ? <div className="mx-auto grid max-w-6xl grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
             {products.map(product => <button type="button" key={product.id} onClick={() => setSelected(product)}

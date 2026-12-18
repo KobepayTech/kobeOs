@@ -28,6 +28,13 @@ test('old shop link browses a public snapshot without ordering during API outage
   await page.goto('/shop/johsport?view=feed');
   await expect(page.getByRole('heading', { name: 'Published fixture jersey' })).toBeVisible();
   await expect(page.getByText('Synthetic Johsport · Browse only')).toBeVisible();
+  await page.getByRole('button',{name:'Johsport photos'}).click();
+  const photoGallery = page.getByRole('dialog',{name:'Johsport photos'});
+  const photos = photoGallery.getByRole('img');
+  await expect(photos).toHaveCount(4);
+  await expect.poll(()=>photos.evaluateAll(items=>items.every(img=>(img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await page.keyboard.press('Escape');
+
   await expect(page.getByText(/Live checkout is temporarily unavailable/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Add to cart|Out of stock/ })).toHaveCount(0);
   await expect(page.locator('img[src^="data:image/png"]')).toHaveCount(1);
