@@ -38,7 +38,7 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       const buyBox = (await buy.boundingBox())!;
       expect(buyBox.x).toBeGreaterThan(viewport.width * 0.7);
       expect(buyBox.y).toBeGreaterThan(likeBox.y + likeBox.height);
-      expect(buyBox.y).toBeLessThan(viewport.height * 0.7);
+      expect(buyBox.y + buyBox.height).toBeLessThan((await page.locator('[data-discover-bottom]').boundingBox())!.y);
       expect(await buy.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(185, 28, 28)');
       await like.click();
       await page.getByRole('button',{name:'Buy Test shirt'}).click();
@@ -61,7 +61,6 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await expect(page.getByRole('button',{name:'Checkout',exact:true})).toHaveCount(0);
       await page.keyboard.press('Escape');
 
-      const category = page.getByRole('combobox',{name:'Category'});
       if (mobile) {
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:330,y:280}]});
@@ -70,9 +69,10 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
         }
         await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       } else { await feed.focus(); await page.keyboard.press('ArrowRight'); }
-      await expect(category).toHaveValue('Shirts');
       expect(await feed.evaluate(el=>el.scrollTop)).toBe(0);
-      await category.selectOption('Caps');
+      await page.getByRole('button',{name:'Categories',exact:true}).click();
+      await expect(page.getByRole('button',{name:'Shirts',exact:true})).toHaveAttribute('aria-pressed','true');
+      await page.getByRole('button',{name:'Caps',exact:true}).click();
       await expect(page.getByRole('heading',{name:'Test cap'})).toBeVisible();
       await page.getByRole('button',{name:'Buy Test cap'}).click();
       await page.getByRole('button',{name:'Add to cart',exact:true}).click();

@@ -46,13 +46,13 @@ export default function LiveShoppingBanner({ slug, onReserve, compact = false }:
   return (
     <div className={`bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white ${compact ? 'max-h-[55dvh] overflow-y-auto rounded-2xl' : ''}`}>
       <div className="max-w-6xl mx-auto px-4 py-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 font-extrabold">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 font-extrabold">
             <span className="inline-flex items-center gap-1.5"><Radio className="w-4 h-4 animate-pulse" /> LIVE NOW</span>
-            {data.title && <span className="text-white/80 font-semibold text-sm hidden sm:inline">· {data.title}</span>}
+            {data.title && <span className="text-white/80 font-semibold text-sm hidden [overflow-wrap:anywhere] sm:inline">· {data.title}</span>}
             <span className="text-[11px] font-bold bg-white/20 rounded-full px-2 py-0.5">Live prices</span>
           </div>
-          <button aria-label={compact ? "Minimize Live shopping" : "Close Live shopping"} onClick={() => compact ? setExpanded(false) : setOpen(false)} className="text-white/70 hover:text-white"><X className="w-4 h-4" /></button>
+          <button aria-label={compact ? "Minimize Live shopping" : "Close Live shopping"} onClick={() => compact ? setExpanded(false) : setOpen(false)} className="shrink-0 text-white/70 hover:text-white"><X className="w-4 h-4" /></button>
         </div>
         {data.playbackUrl && <StoreLiveVideo playbackUrl={data.playbackUrl} />}
         <div className="flex gap-2 overflow-x-auto pb-1 mt-2 -mx-1 px-1">
@@ -61,7 +61,7 @@ export default function LiveShoppingBanner({ slug, onReserve, compact = false }:
             const deal = p.livePrice < p.catalogPrice;
             return (
               <div key={p.productId} className="shrink-0 w-40 bg-white/10 backdrop-blur rounded-xl p-2.5 border border-white/15">
-                <div className="text-xs font-bold truncate">{p.name}</div>
+                <div className="text-xs font-bold [overflow-wrap:anywhere]">{p.name}</div>
                 <div className="flex items-baseline gap-1.5 mt-0.5">
                   <span className="font-extrabold">{money(p.livePrice)}</span>
                   {deal && <span className="text-[10px] text-white/60 line-through">{money(p.catalogPrice)}</span>}

@@ -49,7 +49,7 @@ function variantLabel(variant: ShopVariant) {
 
 export function TopShopCart({ count, onOpen }: { count: number; onOpen: () => void }) {
   return <button type="button" aria-label={`Shopping bag, ${count} items`} onClick={onOpen}
-    className="absolute right-3 top-[calc(.75rem+env(safe-area-inset-top))] z-40 flex h-11 items-center gap-2 rounded-full border border-white/45 bg-slate-950/95 px-4 text-sm font-semibold text-white">
+    className="absolute right-[max(.75rem,env(safe-area-inset-right))] top-[calc(.75rem+env(safe-area-inset-top))] z-40 flex h-11 items-center gap-2 rounded-full border border-white/45 bg-slate-950/95 px-4 text-sm font-semibold text-white">
     <ShoppingBag aria-hidden size={18} /> Cart · {count}
   </button>;
 }
@@ -63,15 +63,15 @@ export function BuySelection({ product, offline, onClose, onAdd, onLike }: {
   const max = offline ? limit : Math.max(0, Math.min(limit, product.stock ?? 0));
   const canAdd = !!variants && (!variants.length || !!chosen) && Number.isInteger(quantity) && quantity >= 1 && quantity <= max;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-auto bg-slate-900 text-white sm:max-w-md">
-      <DialogTitle>{product.name}</DialogTitle>
+    <DialogContent className="max-h-[90dvh] min-w-0 max-w-[calc(100%-2rem)] overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere] bg-slate-900 text-white sm:max-w-md">
+      <DialogTitle className="pr-6">{product.name}</DialogTitle>
       <DialogDescription className="text-slate-300">{offline ? 'Saved listing. Live stock and price may change.' : 'Choose your product options and quantity.'}</DialogDescription>
       {product.imageUrl && <img src={assetUrl(product.imageUrl)} alt={product.name} className="max-h-[35dvh] w-full rounded-xl object-contain" />}
       <p>{offline && <span>Last published price</span>}{offline ? ': ' : ''}{product.currency} {Number(chosen?.price ?? product.price).toLocaleString('en-TZ')}</p>
       {product.category && <p className="text-sm text-slate-300">{product.category}</p>}
       {!variants ? <div><p className="mb-3 text-sm">Product options haven’t been verified. Like it to save it for later.</p><button type="button" className={button} onClick={() => { onLike(); onClose(); }}>Save for later</button></div> : <>
         {variants.length === 0 && <p className="text-sm text-slate-300">No size or colour options are published for this item.</p>}
-        {variants.length > 0 && <label>Size / colour or option<select className="mt-1 block w-full rounded-lg border border-white/35 bg-slate-950 p-2" value={variantId} onChange={e => setVariantId(e.target.value)}>
+        {variants.length > 0 && <label>Size / colour or option<select className="mt-1 block w-full min-w-0 max-w-full rounded-lg border border-white/35 bg-slate-950 p-2" value={variantId} onChange={e => setVariantId(e.target.value)}>
           <option value="">Choose the exact option</option>
           {variants.map(variant => <option key={variant.id} value={variant.id}>{variantLabel(variant)}</option>)}
         </select></label>}
@@ -87,7 +87,7 @@ export function SavedShopCart({ products, bag, likes, onRemove, onClose, onCheck
   onCheckout?: () => void; onStandardCheckout?: () => void; notice: string;
 }) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-auto bg-slate-900 text-white sm:max-w-md">
+    <DialogContent className="max-h-[90dvh] min-w-0 max-w-[calc(100%-2rem)] overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere] bg-slate-900 text-white sm:max-w-md">
       <DialogTitle>Shopping cart</DialogTitle>
       <DialogDescription className="text-slate-300">{notice}</DialogDescription>
       {!bag.length && <p>Your cart is empty.</p>}
@@ -95,8 +95,8 @@ export function SavedShopCart({ products, bag, likes, onRemove, onClose, onCheck
         const product = products.find(p => p.id === row.productId);
         const variant = product?.variants?.find(item => item.id === row.variantId);
         return <li key={`${row.productId}:${row.variantId ?? ''}`} className="flex items-start justify-between gap-3 border-b border-white/15 pb-2">
-          <span>{row.quantity} × {product?.name ?? 'Saved item no longer in this catalogue'}{row.variantId && <small className="block text-slate-300">{variant ? variantLabel(variant) : 'Saved option not currently verified'}</small>}</span>
-          <button type="button" className="underline" onClick={() => onRemove(row)}>Remove</button>
+          <span className="min-w-0">{row.quantity} × {product?.name ?? 'Saved item no longer in this catalogue'}{row.variantId && <small className="block text-slate-300">{variant ? variantLabel(variant) : 'Saved option not currently verified'}</small>}</span>
+          <button type="button" className="shrink-0 underline" onClick={() => onRemove(row)}>Remove</button>
         </li>;
       })}</ul>
       {onCheckout && <button type="button" className={button} onClick={onCheckout}>Checkout</button>}
