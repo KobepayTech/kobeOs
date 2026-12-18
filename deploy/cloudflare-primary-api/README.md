@@ -166,3 +166,26 @@ storage and image synchronization are not provisioned by this Worker config.
 The preview and route configurations use `durable_object` scheduling, required for this Cloudflare account. Wrangler 4.155.0 builds the named `api` image. `KobeApiContainer` starts that image with the API environment, outbound networking for Neon, and the existing `standard-1` size. Requests use one fixed Durable Object name. There is no application-level `max_instances` setting under this policy.
 
 The Worker waits for an HTTP health response before forwarding a request, serializes concurrent cold starts, and never retries customer writes against the legacy server. After an image update, the next request replaces an older running image; persist all business data in PostgreSQL, not the container filesystem. The existing five-minute health cron keeps the ten-minute inactivity timeout refreshed.
+
+### Opt-in after-hours shop requests
+
+Leave `KOBE_PENDING_STOREFRONTS` unset to keep the feature off. Enable only
+the exact approved lowercase published slug, not a display name or domain
+(for example `johsport` only if that is its verified production slug).
+Use comma-separated slugs without spaces (maximum 16). Preview uses the
+separate, normally unset `KOBE_PREVIEW_PENDING_STOREFRONTS`. Live Cloudflare
+and VPS workflows forward the production variable. Clear it and redeploy to
+disable new requests; existing requests remain available to the owner. For
+a direct VPS deploy the corresponding setting is in `server/.env.primary-api`.
+
+Before enabling, verify the independent API and database have the rightful
+owner account, its explicitly published **StoreSettings**, and its active
+**PosProduct** catalogue/variants. Static shop pages and ProductSnippet
+allotments do not by themselves replicate these records. Verify readiness,
+one retry-safe pending request, anonymous receipt status and owner review
+with isolated staging data and the origin PC stopped. The standard preview
+workflow can use the primary database; it is not an isolated staging setup.
+
+A pending request is unpaid and reserves no stock. Confirmation does not
+create a POS sale, warehouse Prepare action, notifications or payment. Shop
+staff must separately check real availability and follow normal fulfillment.

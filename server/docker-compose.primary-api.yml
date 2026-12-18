@@ -26,6 +26,7 @@ services:
       REDIS_URL: redis://redis:6379
       TENANT_BASE_DOMAIN: ${TENANT_BASE_DOMAIN:-kobeapptz.com}
       CORS_ORIGIN: ${CORS_ORIGIN:-https://lala.kobeapptz.com}
+      KOBE_PENDING_STOREFRONTS: ${KOBE_PENDING_STOREFRONTS:-}
       APP_PUBLIC_URL: https://${API_HOST:-api.kobeapptz.com}
     ports:
       - "127.0.0.1:3000:3000"

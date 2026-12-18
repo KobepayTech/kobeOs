@@ -62,7 +62,11 @@ function required(env, key) {
 }
 
 function containerEnv(env) {
+  const requested = String(env.KOBE_PENDING_STOREFRONTS || '');
+  const slug = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  const approved = new RegExp('^' + slug + '(?:,' + slug + '){0,15}$').test(requested) && !/\s/.test(requested) ? requested : '';
   const values = {
+    KOBE_PENDING_STOREFRONTS: approved,
     NODE_ENV: 'production',
     PORT: '3000',
     KOBEOS_DEPLOYMENT: 'cloudflare-container',

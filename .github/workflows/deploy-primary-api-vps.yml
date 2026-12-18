@@ -23,6 +23,7 @@ jobs:
       PRIMARY_API_DEPLOY_SSH_KEY: ${{ secrets.PRIMARY_API_DEPLOY_SSH_KEY }}
       PRIMARY_API_DEPLOY_PATH: ${{ vars.PRIMARY_API_DEPLOY_PATH }}
       PRIMARY_API_HOST: ${{ vars.PRIMARY_API_HOST || 'api.kobeapptz.com' }}
+      KOBE_PENDING_STOREFRONTS: ${{ vars.KOBE_PENDING_STOREFRONTS }}
       PRIMARY_API_PUBLIC_VERIFY: ${{ vars.PRIMARY_API_PUBLIC_VERIFY }}
 
     steps:
@@ -45,11 +46,12 @@ jobs:
           DEPLOY_SHA: ${{ env.DEPLOY_SHA }}
           PRIMARY_API_DEPLOY_PATH: ${{ env.PRIMARY_API_DEPLOY_PATH }}
           PRIMARY_API_HOST: ${{ env.PRIMARY_API_HOST }}
+          KOBE_PENDING_STOREFRONTS: ${{ env.KOBE_PENDING_STOREFRONTS }}
         with:
           host: ${{ env.PRIMARY_API_DEPLOY_HOST }}
           username: ${{ env.PRIMARY_API_DEPLOY_USER }}
           key: ${{ env.PRIMARY_API_DEPLOY_SSH_KEY }}
-          envs: DEPLOY_SHA,PRIMARY_API_DEPLOY_PATH,PRIMARY_API_HOST
+          envs: DEPLOY_SHA,PRIMARY_API_DEPLOY_PATH,PRIMARY_API_HOST,KOBE_PENDING_STOREFRONTS
           script: |
             set -euo pipefail
             deploy_dir="${PRIMARY_API_DEPLOY_PATH:-$HOME/kobeos-primary-api}"
@@ -81,7 +83,15 @@ jobs:
               mv "$tmp" "$env_file"
             }
 
+            allowlist="${KOBE_PENDING_STOREFRONTS:-}"
+            slug='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+            pattern="^${slug}(,${slug}){0,15}$"
+            if [[ -n "$allowlist" && ! "$allowlist" =~ $pattern ]]; then
+              echo "KOBE_PENDING_STOREFRONTS must contain up to 16 comma-separated shop slugs."
+              exit 1
+            fi
             set_env API_HOST "$PRIMARY_API_HOST"
+            set_env KOBE_PENDING_STOREFRONTS "$allowlist"
 
             compose() {
               docker compose --env-file "$env_file" -f "$compose_file" "$@"

@@ -21,6 +21,11 @@ export function configurationErrors(env, cutover = false) {
       errors.push(`${key} must contain at least ${min} characters and must not be a placeholder`);
     }
   }
+  const allowlist = env.KOBE_PENDING_STOREFRONTS;
+  const slug = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  if (allowlist && (!new RegExp('^' + slug + '(?:,' + slug + '){0,15}$').test(allowlist) || /\s/.test(allowlist))) {
+    errors.push('KOBE_PENDING_STOREFRONTS must contain up to 16 comma-separated shop slugs');
+  }
   if (env.PRIMARY_API_EXTRA_SECRETS_JSON) {
     try {
       const extra = JSON.parse(env.PRIMARY_API_EXTRA_SECRETS_JSON);
@@ -28,7 +33,7 @@ export function configurationErrors(env, cutover = false) {
           Object.values(extra).some(value => typeof value !== 'string')) {
         errors.push('PRIMARY_API_EXTRA_SECRETS_JSON must be an object of string values');
       } else if (['DB_HOST', 'DB_USERNAME', 'DB_PASSWORD', 'DB_DATABASE', 'JWT_SECRET',
-        'PROVIDER_ENCRYPTION_KEY'].some(key => Object.hasOwn(extra, key))) {
+        'PROVIDER_ENCRYPTION_KEY', 'KOBE_PENDING_STOREFRONTS'].some(key => Object.hasOwn(extra, key))) {
         errors.push('PRIMARY_API_EXTRA_SECRETS_JSON must not override required runtime settings');
       }
     } catch { errors.push('PRIMARY_API_EXTRA_SECRETS_JSON must contain valid JSON'); }

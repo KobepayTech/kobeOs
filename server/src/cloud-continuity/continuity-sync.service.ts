@@ -466,6 +466,7 @@ export class ContinuitySyncService {
     const rows = await this.outbox
       .createQueryBuilder('o')
       .where('o."syncedAt" IS NULL')
+      .andWhere('o.kind <> :ownerInboxKind', { ownerInboxKind: 'STOREFRONT_REQUEST' })
       .orderBy('o."createdAt"', 'ASC')
       .take(Math.min(500, Math.max(1, limit)))
       .getMany();
@@ -489,6 +490,7 @@ export class ContinuitySyncService {
       .update(CloudOutboxRecord)
       .set({ syncedAt: () => 'now()' })
       .where('id IN (:...ids) AND "syncedAt" IS NULL', { ids: wanted })
+      .andWhere('kind <> :ownerInboxKind', { ownerInboxKind: 'STOREFRONT_REQUEST' })
       .execute();
     return result.affected ?? 0;
   }
