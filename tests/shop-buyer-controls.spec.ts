@@ -44,12 +44,13 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await page.getByRole('button',{name:'Buy Test shirt'}).click();
       await expect(page.getByRole('button',{name:'Add to cart',exact:true})).toBeDisabled();
       await page.getByRole('combobox',{name:/size \/ colour/i}).selectOption('red-large');
-      await page.getByRole('spinbutton',{name:'Quantity'}).fill('2');
+      await expect(page.getByRole('button',{name:'Decrease quantity'})).toBeDisabled();
+      await page.getByRole('button',{name:'Increase quantity'}).click();
       await page.getByRole('button',{name:'Add to cart',exact:true}).click();
       await expect(page.getByRole('button',{name:'Shopping bag, 2 items'})).toBeVisible();
       await page.getByRole('button',{name:'Buy Test shirt'}).click();
       await page.getByRole('combobox',{name:/size \/ colour/i}).selectOption('blue-small');
-      await page.getByRole('spinbutton',{name:'Quantity'}).fill('3');
+      await page.getByRole('button',{name:'Increase quantity'}).click({clickCount:2});
       await page.getByRole('button',{name:'Add to cart',exact:true}).click();
       await page.reload();
       await expect(page.getByRole('button',{name:'Like Test shirt'})).toHaveAttribute('aria-pressed','true');
@@ -58,6 +59,14 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await expect(page.getByRole('dialog').getByText(/Size: L/)).toBeVisible();
       await expect(page.getByRole('dialog').getByText(/3 × Test shirt/)).toBeVisible();
       await expect(page.getByRole('dialog').getByText(/Color: Blue.*Size: S/)).toBeVisible();
+      const red = page.getByRole('group',{name:/Quantity for Test shirt.*Red Large/});
+      const blue = page.getByRole('group',{name:/Quantity for Test shirt.*Blue Small/});
+      await red.getByRole('button',{name:'Decrease quantity'}).click();
+      await expect(red.getByRole('button',{name:'Decrease quantity'})).toBeDisabled();
+      await expect(blue.getByLabel('Quantity',{exact:true})).toHaveText('3');
+      await red.getByRole('button',{name:'Increase quantity'}).click();
+      await expect(red.getByLabel('Quantity',{exact:true})).toHaveText('2');
+
       await expect(page.getByRole('button',{name:'Checkout',exact:true})).toHaveCount(0);
       await page.keyboard.press('Escape');
 
@@ -88,6 +97,13 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await expect(page.getByRole('dialog').getByText(/2 × Test shirt/)).toBeVisible();
       await expect(page.getByRole('dialog').getByText(/3 × Test shirt/)).toBeVisible();
       await expect(page.getByRole('dialog').getByText(/No order was sent/)).toBeVisible();
+      const cap = page.getByRole('group',{name:'Quantity for Test cap',exact:true});
+      await cap.getByRole('button',{name:'Increase quantity'}).click();
+      await expect(cap.getByLabel('Quantity',{exact:true})).toHaveText('2');
+      await page.reload();
+      await expect(page.getByRole('button',{name:'Shopping bag, 7 items'})).toBeVisible();
+      await page.getByRole('button',{name:'Shopping bag, 7 items'}).click();
+      await cap.getByRole('button',{name:'Decrease quantity'}).click();
       await expect(page.getByRole('button',{name:'Checkout',exact:true})).toHaveCount(0);
       await page.keyboard.press('Escape');
       await page.getByRole('button',{name:'Grid',exact:true}).click();

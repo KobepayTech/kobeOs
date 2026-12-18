@@ -24,6 +24,8 @@ for (const [width, height, outage] of [[320, 568, false], [390, 660, true], [667
       await page.goto('/shop/johsport');
       const feed = page.getByRole('region', { name: 'Swipe to discover products' });
       await expect(feed).toBeVisible();
+      expect(await feed.evaluate(el => getComputedStyle(el).touchAction)).toBe('pan-y pinch-zoom');
+      expect(await page.evaluate(() => visualViewport?.scale)).toBe(1);
       const cdp = await page.context().newCDPSession(page);
       const swipe = async (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) => {
         await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: 130 }] });

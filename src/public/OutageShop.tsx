@@ -94,13 +94,13 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
         <form onSubmit={event => { event.preventDefault(); setSearchOpen(false); }} className="space-y-3">
           <label className="block text-sm">Product or category
             <input type="search" value={query} maxLength={100} onChange={event => setQuery(event.target.value)}
-              className="mt-1 h-11 w-full rounded-lg border border-white/40 bg-slate-950 px-3" />
+              className="mt-1 h-11 w-full rounded-lg border border-white/40 bg-slate-950 px-3 text-base" />
           </label>
           <button type="submit" className={button}>Show {products.length} results</button>
         </form>
       </DialogContent>
     </Dialog>
-    {selected && pilot && <BuySelection key={selected.id} product={selected} offline onClose={() => setSelected(null)}
+    {selected && pilot && <BuySelection key={selected.id} product={selected} bag={buyer.bag} offline onClose={() => setSelected(null)}
       onAdd={buyer.add} onLike={() => { if (!buyer.likes.includes(selected.id)) buyer.toggleLike(selected.id); }} />}
     {selected && !pilot && <Dialog open onOpenChange={open => { if (!open) setSelected(null); }}>
       <DialogContent className="max-w-[calc(100%-2rem)] bg-slate-900 text-white sm:max-w-md">
@@ -109,7 +109,7 @@ export function OutageShop({ slug, fallback }: { slug: string; fallback: ReactNo
         <p>Last published price: {priceLabel(selected)}</p>{selected.category && <p>{selected.category}</p>}
       </DialogContent>
     </Dialog>}
-    {cartOpen && pilot && <SavedShopCart products={snapshot.products} bag={buyer.bag} likes={buyer.likes} onRemove={buyer.remove}
+    {cartOpen && pilot && <SavedShopCart products={snapshot.products} bag={buyer.bag} likes={buyer.likes} onAdjust={buyer.adjust} onRemove={buyer.remove} offline
       notice="This cart is saved on this device. Checkout is unavailable until the shop can confirm your selection. No order was sent."
       onClose={() => setCartOpen(false)} />}
   </>;

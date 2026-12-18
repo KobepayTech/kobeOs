@@ -1120,10 +1120,10 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       </ShopChrome>
       </>}
 
-      {buyerProduct && <BuySelection key={buyerProduct.id} product={buyerProduct}
+      {buyerProduct && <BuySelection key={buyerProduct.id} product={buyerProduct} bag={buyer.bag}
         onClose={() => setBuyerProduct(null)} onAdd={buyer.add}
         onLike={() => { if (!buyer.likes.includes(buyerProduct.id)) buyer.toggleLike(buyerProduct.id); }} />}
-      {buyerCartOpen && <SavedShopCart products={catalogueProducts} bag={buyer.bag} likes={buyer.likes} onRemove={buyer.remove}
+      {buyerCartOpen && <SavedShopCart products={catalogueProducts} bag={buyer.bag} likes={buyer.likes} onAdjust={buyer.adjust} onRemove={buyer.remove}
         onClose={() => setBuyerCartOpen(false)}
         notice={standardSelections.length === buyer.bag.length ? 'Review your saved selections.' : 'Some selections need variant-aware checkout or new stock confirmation. Remove unavailable selections to use ordinary checkout. No variant selection will be sent through it.'}
         onStandardCheckout={cart.length > 0 ? () => { setBuyerCartOpen(false); setIsCartOpen(true); } : undefined}
@@ -1135,7 +1135,7 @@ export default function ErpShop({ data }: { data?: Record<string, unknown> }) {
       <Dialog open={buyerSearchOpen} onOpenChange={setBuyerSearchOpen}>
         <DialogContent className="max-w-[calc(100%-2rem)] bg-slate-900 text-white sm:max-w-md">
           <DialogTitle>Search products</DialogTitle>
-          <label>Product or SKU <input className="block w-full rounded-lg border border-white/40 bg-slate-950 p-2" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} /></label>
+          <label>Product or SKU <input type="search" className="block w-full rounded-lg border border-white/40 bg-slate-950 p-2 text-base" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} /></label>
           <button type="button" onClick={() => setBuyerSearchOpen(false)}>Show products</button>
         </DialogContent>
       </Dialog>
