@@ -45,6 +45,7 @@ export interface PalmPesaCheckoutPayment {
   amount: number;
   currency: string;
   reference?: string | null;
+  channel?: string | null;
 }
 
 @Injectable()
@@ -99,6 +100,7 @@ export class PalmPesaService {
 
   private async checkoutRequest(path: string, body?: Record<string, unknown>): Promise<PalmPesaCheckoutPayment> {
     if (!this.isConfigured()) throw new ServiceUnavailableException('Mobile money is unavailable.');
+    if (body && !String(body.callback_url).startsWith('https://')) throw new ServiceUnavailableException('PalmPesa requires an HTTPS callback.');
     const response = await fetch(`https://palmpesa.co.tz/api/v2/async/payments${path}`, {
       method: body ? 'POST' : 'GET',
       headers: {

@@ -2,11 +2,13 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Post,
   Request,
   UseGuards,
 } from '@nestjs/common';
+import { Public } from '../common/public.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { LicenseService } from './license.service';
 import { InitiateLicenseDto } from './dto/initiate-license.dto';
@@ -23,6 +25,16 @@ export class LicenseController {
   @Post('initiate')
   initiate(@Request() req: { user: { id: string } }, @Body() dto: InitiateLicenseDto) {
     return this.svc.initiate(req.user.id, dto);
+  }
+
+  @Public()
+  @Post('palmpesa/callback')
+  @HttpCode(200)
+  async callback(@Body() payload: Record<string, unknown>) {
+    if (typeof payload?.transaction_id === 'string' && typeof payload?.order_id === 'string') {
+      await this.svc.reconcileByReference(payload.transaction_id, payload.order_id);
+    }
+    return { received: true };
   }
 
   /**

@@ -1,6 +1,10 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AppPaymentReceipt } from '../app-marketplace/app-payment-receipt.entity';
+import { finalFailure, recordVerifiedPayment, validateCheckout, validateSubscriptionPhone, verifySubscriptionPayment } from '../app-marketplace/verified-subscription-payment';
+import { RetailMember, RETAIL_ROLES } from '../erp/retail-member.entity';
+import { StoreSettings } from '../store-settings/store-settings.entity';
 import { randomUUID } from 'crypto';
 import {
   MobileSubscription,
@@ -96,14 +100,11 @@ export class MobileSubscriptionService {
     const now = Date.now();
     let sub = await this.repo.findOne({ where: { slug } });
     if (!sub) {
-      sub = await this.repo.save(
-        this.repo.create({
-          slug,
-          status: 'trialing',
-          trialEndsAt: new Date(now + MOBILE_TRIAL_MS),
-          amountTzs: 0,
-        }),
-      );
+      await this.repo.createQueryBuilder().insert().values({
+        slug, status: 'trialing', trialEndsAt: new Date(now + MOBILE_TRIAL_MS), amountTzs: 0,
+      }).orIgnore().execute();
+      sub = await this.repo.findOneBy({ slug });
+      if (!sub) throw new NotFoundException('Subscription not found.');
       this.logger.log(`Mobile trial started for shop "${slug}" (14 days).`);
     }
 
@@ -113,7 +114,7 @@ export class MobileSubscriptionService {
       const policyEnd = sub.createdAt.getTime() + MOBILE_TRIAL_MS;
       if (sub.trialEndsAt.getTime() < policyEnd && policyEnd > now) {
         sub.trialEndsAt = new Date(policyEnd);
-        await this.repo.save(sub);
+        await this.repo.update(sub.id, { trialEndsAt: sub.trialEndsAt });
       }
     }
 
@@ -123,13 +124,6 @@ export class MobileSubscriptionService {
       !sub.currentPeriodEndsAt && !!sub.trialEndsAt && sub.trialEndsAt.getTime() > now;
     const access: MobileAccess = paidActive ? 'active' : trialActive ? 'trial' : 'expired';
 
-    // Keep the coarse status column in sync for admin/reporting, but never
-    // clobber an in-flight 'pending' payment.
-    const label = access === 'active' ? 'active' : access === 'trial' ? 'trialing' : 'expired';
-    if (sub.status !== 'pending' && sub.status !== label) {
-      sub.status = label;
-      await this.repo.save(sub);
-    }
 
     const entitlements = sub.moduleEntitlements ?? {};
     const modules = MOBILE_MODULE_CATALOG.map<MobileModuleAccess>((module) => {
@@ -156,39 +150,56 @@ export class MobileSubscriptionService {
     };
   }
 
-  /**
-   * Start a PalmPesa USSD push for a shop's monthly subscription. Any signed-in
-   * staff member may pay on the shop's behalf. Returns the transaction id the
-   * client polls via getStatus.
-   */
-  async subscribe(slugRaw: string, userId: string, msisdn: string) {
+  async assertAccess(slugRaw: string, userId: string) {
     const slug = this.norm(slugRaw);
-    if (!slug) throw new BadRequestException('slug is required');
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug)) throw new NotFoundException('Shop not found.');
+    const shops = await this.repo.manager.getRepository(StoreSettings).find({ where: { domainSlug: slug }, take: 2 });
+    if (shops.length !== 1) throw new NotFoundException('Shop workspace is unavailable.');
+    if (shops[0].ownerId === userId) return;
+    const member = await this.repo.manager.getRepository(RetailMember).findOneBy({ shopId: shops[0].id, userId });
+    if (!member || !RETAIL_ROLES.includes(member.role)) throw new ForbiddenException('Your account has no access to this shop.');
+  }
 
-    const transactionId = `${TX_PREFIX}${randomUUID()}`;
-    const { order_id } = await this.palmPesa.initiatePayment({
-      name: `KobeOS Mobile ${slug}`,
-      email: `${slug}@kobeos.local`,
-      phone: msisdn,
-      amountTzs: MOBILE_SUB_PRICE_TZS,
-      transactionId,
-      description: `KobeOS Mobile workspace (${slug}) — 30 days`,
+  async subscribe(slug: string, userId: string, msisdn: string) {
+    return this.startPayment(slug, userId, msisdn, null);
+  }
+
+  private async startPayment(slugRaw: string, userId: string, msisdn: string, moduleId: string | null) {
+    const slug = this.norm(slugRaw);
+    await this.assertAccess(slug, userId);
+    validateSubscriptionPhone(msisdn);
+    const module = MOBILE_MODULE_CATALOG.find(m => m.id === moduleId && !m.included);
+    const amount = moduleId && module ? module.priceTzs : MOBILE_SUB_PRICE_TZS;
+    await this.getAccess(slug);
+    let sub = await this.repo.manager.transaction(async manager => {
+      const repo = manager.getRepository(MobileSubscription);
+      const current = await repo.findOne({ where: { slug }, lock: { mode: 'pessimistic_write' } });
+      if (!current) throw new NotFoundException('Subscription not found.');
+      if (current.transactionId && current.status === 'pending') {
+        if ((current.pendingModuleId ?? null) !== moduleId) throw new BadRequestException('Check the existing payment before starting a new one.');
+        return current;
+      }
+      current.transactionId = `${TX_PREFIX}${randomUUID()}`;
+      current.palmPesaOrderId = null;
+      current.amountTzs = amount;
+      current.status = 'pending';
+      current.pendingModuleId = moduleId;
+      current.lastPaidByUserId = userId;
+      current.callbackPayload = null;
+      current.palmPesaTransId = null;
+      current.channel = null;
+      return repo.save(current);
     });
-
-    let sub = await this.repo.findOne({ where: { slug } });
-    if (!sub) sub = this.repo.create({ slug });
-    sub.transactionId = transactionId;
-    sub.palmPesaOrderId = order_id;
-    sub.amountTzs = MOBILE_SUB_PRICE_TZS;
-    sub.status = 'pending';
-    sub.pendingModuleId = null;
-    sub.lastPaidByUserId = userId ?? null;
-    sub.callbackPayload = null;
-    sub.palmPesaTransId = null;
-    sub.channel = null;
-    await this.repo.save(sub);
-
-    return { transactionId, orderId: order_id, amount: MOBILE_SUB_PRICE_TZS, slug };
+    if (!sub.palmPesaOrderId) {
+      const payment = validateCheckout(await this.palmPesa.requestCheckoutPayment({
+        amount, name: `KobeOS Mobile ${slug}`, email: `${slug}@kobeos.local`, phone: msisdn,
+        transactionId: sub.transactionId!, callbackUrl: `${this.palmPesa.callbackBase.replace(/\/$/, '')}/api/mobile-access/palmpesa/callback`,
+      }), sub.transactionId!, Number(sub.amountTzs));
+      await this.repo.update({ id: sub.id, transactionId: sub.transactionId! }, { palmPesaOrderId: payment.order_id });
+      sub = (await this.repo.findOneBy({ transactionId: sub.transactionId! }))!;
+    }
+    if (sub.status === 'pending') await this.reconcile(sub);
+    return { transactionId: sub.transactionId, orderId: sub.palmPesaOrderId, amount: Number(sub.amountTzs), slug, moduleId };
   }
 
   /** Install one optional module without requiring a configured payment
@@ -208,7 +219,9 @@ export class MobileSubscriptionService {
       throw new BadRequestException('Renew the base mobile subscription before adding modules');
     }
 
-    const sub = await this.repo.findOne({ where: { slug } });
+    return this.repo.manager.transaction(async manager => {
+    const repo = manager.getRepository(MobileSubscription);
+    const sub = await repo.findOne({ where: { slug }, lock:{mode:'pessimistic_write'} });
     if (!sub) throw new NotFoundException('Mobile subscription not found');
     const previous = sub.moduleEntitlements?.[module.id];
     const previousExpiry = Date.parse(previous ?? '');
@@ -226,14 +239,16 @@ export class MobileSubscriptionService {
       ...(sub.moduleEntitlements ?? {}),
       [module.id]: new Date(trialEndsAt).toISOString(),
     };
-    await this.repo.save(sub);
+    await repo.save(sub);
     this.logger.log(`Mobile module "${module.id}" trial ACTIVE for shop "${slug}" (14 days).`);
     return { moduleId, status: 'trial', trialEndsAt, included: false };
+    });
   }
 
   /** Start a separate 30-day subscription for one optional mobile module. */
   async subscribeModule(slugRaw: string, userId: string, msisdn: string, moduleId: string) {
     const slug = this.norm(slugRaw);
+    await this.assertAccess(slug, userId);
     if (!slug) throw new BadRequestException('slug is required');
     const module = MOBILE_MODULE_CATALOG.find((item) => item.id === moduleId);
     if (!module || module.included) throw new BadRequestException('Unknown or included module');
@@ -246,41 +261,25 @@ export class MobileSubscriptionService {
       throw new BadRequestException(`${module.name} is already active`);
     }
 
-    const transactionId = `${TX_PREFIX}${randomUUID()}`;
-    const { order_id } = await this.palmPesa.initiatePayment({
-      name: `KobeOS ${module.name} ${slug}`,
-      email: `${slug}@kobeos.local`,
-      phone: msisdn,
-      amountTzs: module.priceTzs,
-      transactionId,
-      description: `${module.name} mobile module (${slug}) — 30 days`,
-    });
-
-    const sub = await this.repo.findOne({ where: { slug } });
-    if (!sub) throw new NotFoundException('Mobile subscription not found');
-    sub.transactionId = transactionId;
-    sub.palmPesaOrderId = order_id;
-    sub.amountTzs = module.priceTzs;
-    sub.status = 'pending';
-    sub.pendingModuleId = module.id;
-    sub.lastPaidByUserId = userId ?? null;
-    sub.callbackPayload = null;
-    sub.palmPesaTransId = null;
-    sub.channel = null;
-    await this.repo.save(sub);
-
-    return { transactionId, orderId: order_id, amount: module.priceTzs, slug, moduleId: module.id };
+    return this.startPayment(slug, userId, msisdn, module.id);
   }
 
   /** Client polls this after the USSD push to learn when payment settled. */
-  async getStatus(transactionId: string) {
-    const sub = await this.repo.findOne({ where: { transactionId } });
+  async getStatus(transactionId: string, userId: string) {
+    let sub = await this.repo.findOne({ where: { transactionId } });
     if (!sub) throw new NotFoundException('Transaction not found');
+    await this.assertAccess(sub.slug, userId);
+    if (sub.palmPesaOrderId) {
+      await this.reconcile(sub);
+      sub = (await this.repo.findOneBy({transactionId}))!;
+      if (!sub) throw new NotFoundException('Transaction not found');
+    }
     const moduleId = sub.pendingModuleId ?? null;
     const moduleExpiry = moduleId ? Date.parse(sub.moduleEntitlements?.[moduleId] ?? '') : NaN;
     const moduleActive = Number.isFinite(moduleExpiry) && moduleExpiry > Date.now();
+    const paid = await this.repo.manager.getRepository(AppPaymentReceipt).existsBy({transactionId});
     const result: Record<string, unknown> = {
-      status: moduleId && moduleActive ? 'active' : sub.status,
+      status: paid ? 'active' : sub.status === 'failed' ? 'failed' : 'pending',
       moduleId,
       moduleActive,
     };
@@ -290,56 +289,50 @@ export class MobileSubscriptionService {
     return result;
   }
 
-  /** PalmPesa callback — activates or fails the shop's subscription. */
   async handleCallback(payload: PalmPesaCallback): Promise<void> {
-    const transactionId = payload.reference ?? payload.order_id;
-    if (!transactionId) return;
+    await this.reconcileByReference(payload.reference ?? '', payload.order_id);
+  }
 
-    const sub = await this.repo.findOne({ where: { transactionId } });
-    if (!sub) {
-      this.logger.warn(`Mobile-sub callback for unknown transactionId: ${transactionId}`);
-      return;
-    }
+  async reconcileByReference(transactionId: string, orderId?: string) {
+    if (!transactionId.startsWith(TX_PREFIX)) return;
+    const sub = await this.repo.findOneBy({ transactionId });
+    if (sub) return this.reconcile(sub, orderId);
+  }
 
-    const previousCallback = sub.callbackPayload as PalmPesaCallback | null | undefined;
-    if (
-      payload.payment_status === 'COMPLETED' &&
-      previousCallback?.payment_status === 'COMPLETED'
-    ) {
-      this.logger.log(`Ignoring duplicate mobile payment callback for ${transactionId}.`);
-      return;
-    }
-    sub.callbackPayload = payload as unknown as Record<string, unknown>;
-
-    if (payload.payment_status === 'COMPLETED') {
-      const module = sub.pendingModuleId
-        ? MOBILE_MODULE_CATALOG.find((item) => item.id === sub.pendingModuleId)
-        : null;
-      if (module && !module.included) {
-        const now = Date.now();
-        const currentExpiry = Date.parse(sub.moduleEntitlements?.[module.id] ?? '');
-        const startsAt = Number.isFinite(currentExpiry) && currentExpiry > now ? currentExpiry : now;
-        sub.moduleEntitlements = {
-          ...(sub.moduleEntitlements ?? {}),
-          [module.id]: new Date(startsAt + MOBILE_PERIOD_MS).toISOString(),
-        };
-        sub.status = this.baseStatus(sub, now);
-        this.logger.log(`Mobile module "${module.id}" ACTIVE for shop "${sub.slug}" (30 days).`);
-      } else {
-        const now = Date.now();
-        const existingEnd = sub.currentPeriodEndsAt?.getTime() ?? 0;
-        const startsAt = Math.max(now, existingEnd);
-        sub.status = 'active';
-        sub.currentPeriodEndsAt = new Date(startsAt + MOBILE_PERIOD_MS);
-        this.logger.log(`Mobile subscription ACTIVE for shop "${sub.slug}" (30 days).`);
+  private async reconcile(sub: MobileSubscription, orderId?: string) {
+    if (!sub.transactionId || await this.repo.manager.getRepository(AppPaymentReceipt).existsBy({ transactionId: sub.transactionId })) return;
+    const payment = await verifySubscriptionPayment(this.palmPesa, sub, orderId);
+    if (!payment || (payment.status !== 'COMPLETED' && !finalFailure(payment.status))) return;
+    await this.repo.manager.transaction(async manager => {
+      const repo = manager.getRepository(MobileSubscription);
+      const current = await repo.findOne({ where: { id: sub.id }, lock: { mode: 'pessimistic_write' } });
+      if (!current || current.transactionId !== payment.transactionId ||
+          (current.palmPesaOrderId && current.palmPesaOrderId !== payment.orderId)) return;
+      if (await manager.getRepository(AppPaymentReceipt).existsBy({ transactionId: payment.transactionId })) return;
+      if (payment.status !== 'COMPLETED') {
+        if (current.status === 'pending') await repo.update(current.id, { status: 'failed' });
+        return;
       }
-      sub.palmPesaTransId = payload.data?.[0]?.transid ?? null;
-      sub.channel = payload.data?.[0]?.channel ?? null;
-    } else if (payload.payment_status === 'FAILED') {
-      sub.status = 'failed';
-      this.logger.warn(`Mobile subscription payment FAILED for shop "${sub.slug}".`);
-    }
-
-    await this.repo.save(sub);
+      const now = Date.now();
+      const module = current.pendingModuleId ? MOBILE_MODULE_CATALOG.find(m => m.id === current.pendingModuleId && !m.included) : null;
+      if (current.pendingModuleId && !module) throw new BadRequestException('Unknown subscription module.');
+      // A legacy period already activated for this transaction is not extended again.
+      if (current.callbackPayload?.payment_status !== 'COMPLETED' && current.callbackPayload?.status !== 'COMPLETED') {
+        if (module) {
+          const end = Date.parse(current.moduleEntitlements?.[module.id] ?? '');
+          current.moduleEntitlements = {...current.moduleEntitlements, [module.id]: new Date(Math.max(now, Number.isFinite(end) ? end : 0) + MOBILE_PERIOD_MS).toISOString()};
+          current.status = this.baseStatus(current);
+        } else {
+          current.currentPeriodEndsAt = new Date(Math.max(now, current.currentPeriodEndsAt?.getTime() ?? 0) + MOBILE_PERIOD_MS);
+          current.status = 'active';
+        }
+      }
+      current.palmPesaOrderId = payment.orderId;
+      current.palmPesaTransId = payment.reference ?? null;
+      current.channel = payment.channel ?? null;
+      current.callbackPayload = {status:'COMPLETED', verified:true};
+      await repo.save(current);
+      await recordVerifiedPayment(manager, payment, Number(current.amountTzs), module ? `mobile-${module.id}` : 'mobile-workspace');
+    });
   }
 }
