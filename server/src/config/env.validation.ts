@@ -53,6 +53,13 @@ class EnvVars {
 
   /** PalmPesa payment gateway (https://documentation.palmpesa.co.tz) */
   @IsOptional() @IsString() KOBETECH_SUPER_ADMIN_IDS?: string;
+  /** Dedicated aggregate finance service credentials. Server-only. */
+  @IsOptional() @IsString() KOBETECH_K9_FINANCE_URL?: string;
+  @IsOptional() @IsString() KOBETECH_K9_FINANCE_TOKEN?: string;
+  @IsOptional() @IsString() KOBETECH_WIFI_FINANCE_URL?: string;
+  @IsOptional() @IsString() KOBETECH_WIFI_FINANCE_TOKEN?: string;
+  /** Owner-checked dashboard balance observation; never a live provider API value. */
+  @IsOptional() @IsString() KOBETECH_PALMPESA_BALANCE_SNAPSHOT?: string;
   @IsOptional() @IsString() PALMPESA_API_TOKEN?: string;
   @IsOptional() @IsString() PALMPESA_CHECKOUT_EMAIL?: string;
   @IsOptional() @IsNumber() PALMPESA_USER_ID?: number;

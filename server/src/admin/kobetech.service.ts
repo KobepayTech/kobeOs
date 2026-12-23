@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { balanceSnapshot, fetchFinanceReport } from './kobetech-finance';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { AppEntitlement } from '../app-marketplace/app-entitlement.entity';
@@ -15,6 +17,7 @@ import { KobetechModuleOwner, KobetechServiceSubscription, KobetechTeam } from '
 export class KobetechService {
   constructor(
     private readonly db: DataSource,
+    private readonly config: ConfigService,
     private readonly marketplace: AppMarketplaceService,
     private readonly legacyReceipts: LegacySubscriptionReceiptsService,
     private readonly palmPesa: PalmPesaService,
@@ -78,6 +81,47 @@ export class KobetechService {
     return {
       teams, ownership, services, modules, revenue, monthly, receipts, orders: [...appOrders, ...mobileOrders, ...licenses.orders], mobile, audit, licenses: licenses.rows,
       palmPesaConfigured: this.palmPesa.isConfigured(),
+    };
+  }
+
+  async finance() {
+    const now = Date.now();
+    const receiptPredicate = (alias: string, appId: string) =>
+      `EXISTS (SELECT 1 FROM app_payment_receipts r
+        WHERE r."transactionId" = ${alias}."transactionId" AND r."appId" = ${appId}
+        AND r.amount > 0)`;
+    const [grossCollections, marketplace, licenses, workspaces, commitments, k9, wifi] = await Promise.all([
+      this.receipts.createQueryBuilder('receipt')
+        .select('receipt.currency', 'currency').addSelect('SUM(receipt.amount)::text', 'amount')
+        .addSelect('COUNT(*)::int', 'receipts').where('receipt.amount > 0')
+        .groupBy('receipt.currency').getRawMany<{ currency: string; amount: string; receipts: number }>(),
+      this.apps.createQueryBuilder('app').where('app.currentPeriodEndsAt > CURRENT_TIMESTAMP')
+        .andWhere(receiptPredicate('app', 'app."appId"')).getCount(),
+      this.licenses.createQueryBuilder('license').select('COUNT(DISTINCT license."userId")::int', 'count')
+        .where('license.status = :active AND license.expiresAt > CURRENT_TIMESTAMP', { active: 'active' })
+        .andWhere(receiptPredicate('license', "'kobeos-license'")).getRawOne<{ count: number }>(),
+      this.mobile.createQueryBuilder('mobile').where('mobile.currentPeriodEndsAt > CURRENT_TIMESTAMP')
+        .andWhere(receiptPredicate('mobile', "'mobile-workspace'")).getCount(),
+      this.db.getRepository(KobetechServiceSubscription).createQueryBuilder('service')
+        .select('service.currency', 'currency').addSelect('service.cadence', 'cadence')
+        .addSelect('SUM(service.amount)::text', 'amount').where('service.status = :active', { active: 'Active' })
+        .groupBy('service.currency').addGroupBy('service.cadence').getRawMany(),
+      fetchFinanceReport('k9', this.config.get<string>('KOBETECH_K9_FINANCE_URL'),
+        this.config.get<string>('KOBETECH_K9_FINANCE_TOKEN'), now),
+      fetchFinanceReport('kobewifi', this.config.get<string>('KOBETECH_WIFI_FINANCE_URL'),
+        this.config.get<string>('KOBETECH_WIFI_FINANCE_TOKEN'), now),
+    ]);
+    return {
+      version: 1, asOf: new Date(now).toISOString(),
+      kobeos: {
+        grossCollections: grossCollections.map(({ currency, amount }) => ({ currency, amount })),
+        receipts: grossCollections.reduce((total, row) => total + row.receipts, 0),
+        paidAccess: { marketplace, licenses: licenses?.count ?? 0, workspaces },
+        paidExpenses: null,
+      },
+      operatingCommitments: commitments,
+      palmPesaBalance: balanceSnapshot(this.config.get<string>('KOBETECH_PALMPESA_BALANCE_SNAPSHOT'), now),
+      remoteSources: [k9, wifi],
     };
   }
 

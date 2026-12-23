@@ -33,6 +33,17 @@ type Overview = {
   palmPesaConfigured: boolean;
 };
 
+type FinanceMoney = { currency: string; amount: string };
+type FinanceSource = { appId: 'k9' | 'kobewifi'; status: 'connected' | 'not_configured' | 'unavailable' | 'stale';
+  report: { asOf: string; receipts: number; grossCollections: FinanceMoney[]; paidSubscriptions: number; paidExpenses: FinanceMoney[] | null } | null };
+type Finance = {
+  asOf: string;
+  kobeos: { grossCollections: FinanceMoney[]; receipts: number; paidAccess: { marketplace: number; licenses: number; workspaces: number }; paidExpenses: null };
+  operatingCommitments: (FinanceMoney & { cadence: string })[];
+  palmPesaBalance: (FinanceMoney & { asOf: string; status: 'checked' | 'stale' }) | null;
+  remoteSources: FinanceSource[];
+};
+
 const sections = [
   ['Overview', Activity], ['Modules', Layers], ['Departments', Users], ['Customers', Building2],
   ['Subscriptions', CreditCard], ['Revenue', Wallet], ['Code & releases', Code2],
@@ -82,9 +93,44 @@ function TeamOptions({ teams }: { teams: Team[] }) {
   return <>{teams.map(team => <option key={team.id} value={team.id}>{team.department} / {team.name}</option>)}</>;
 }
 
+const financeAmounts = (items: FinanceMoney[] | null) =>
+  items === null ? 'Not measured' : items.map(item => money(item.amount, item.currency)).join(' · ') || 'No confirmed receipts';
+const financeTime = (value: string) => new Intl.DateTimeFormat('en-TZ', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Dar_es_Salaam',
+}).format(new Date(value)) + ' EAT';
+
+function FinancePanel({ finance }: { finance?: Finance | null }) {
+  if (!finance) return <section className="kt-card"><h2>KobeTech finance</h2>
+    <p>{finance === null ? 'The consolidated finance report is unavailable. This does not mean zero revenue.' : 'Loading consolidated finance…'}</p>
+  </section>;
+  return <>
+    <section className="kt-card"><h2>KobeTech finance</h2><p>Reports as of {financeTime(finance.asOf)}. Gross receipts and active subscriptions are separate measures. Currencies are not combined.</p>
+      <div className="kt-totals"><strong>{finance.palmPesaBalance ? money(finance.palmPesaBalance.amount, finance.palmPesaBalance.currency) : 'Not checked'}</strong></div>
+      <p>PalmPesa available balance: {finance.palmPesaBalance ? (finance.palmPesaBalance.status === 'stale' ? 'Stale dashboard observation' : 'Checked dashboard observation') + ' · ' + financeTime(finance.palmPesaBalance.asOf) : 'No verified balance observation configured'}. Not a live provider feed or additional revenue.</p>
+    </section>
+    <Table title="Business finance by product" columns={['Product', 'Source status', 'Gross collections', 'Receipts', 'Paid access', 'Paid expenses']}>
+      <Row cells={['KobeOS', 'Local ledger · ' + financeTime(finance.asOf), financeAmounts(finance.kobeos.grossCollections), finance.kobeos.receipts,
+        finance.kobeos.paidAccess.licenses + ' licenses · ' + finance.kobeos.paidAccess.workspaces + ' workspaces · ' + finance.kobeos.paidAccess.marketplace + ' app entitlements', 'Not measured']} />
+      {finance.remoteSources.map(source => <Row key={source.appId} cells={[
+        source.appId === 'k9' ? 'K9' : 'KobeWiFi',
+        source.report ? 'Connected · ' + financeTime(source.report.asOf) : source.status.replace('_', ' '),
+        source.report ? financeAmounts(source.report.grossCollections) : 'Unknown',
+        source.report?.receipts ?? 'Unknown', source.report?.paidSubscriptions ?? 'Unknown',
+        source.report ? financeAmounts(source.report.paidExpenses) : 'Unknown',
+      ]} />)}
+    </Table>
+    <Table title="Active operating commitments (not confirmed paid expenses)" columns={['Currency', 'Billing cycle', 'Committed amount']}>
+      {finance.operatingCommitments.map(item => <Row key={item.currency + item.cadence} cells={[item.currency, item.cadence, money(item.amount, item.currency)]} />)}
+      {!finance.operatingCommitments.length && <Empty columns={3}>No active operating commitments recorded.</Empty>}
+    </Table>
+    <p>Other standalone products have no connected finance feed yet. Their revenue and usage are unknown, not zero.</p>
+  </>;
+}
+
 function Panel() {
   const [section, setSection] = useState<Section>('Overview');
   const [data, setData] = useState<Overview>();
+  const [finance, setFinance] = useState<Finance | null>();
   const [authenticated, setAuthenticated] = useState(Boolean(getToken()));
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -101,6 +147,14 @@ function Panel() {
   const refresh = useCallback(async () => {
     const overview = await request<Overview>('/overview');
     setData(overview);
+    if (section === 'Overview' || section === 'Revenue') {
+      setFinance(undefined);
+      try { setFinance(await request<Finance>('/finance')); }
+      catch (cause) {
+        setFinance(null);
+        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) throw cause;
+      }
+    }
     if (section === 'Customers') {
       const [accounts, customers] = await Promise.all([request<User[]>('/users?page=' + page), request<Company[]>('/companies?page=' + page)]);
       setUsers(accounts);
@@ -113,6 +167,7 @@ function Panel() {
   const handleError = useCallback((cause: unknown) => {
     if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
       setData(undefined);
+      setFinance(undefined);
       if (cause.status === 401) setAuthenticated(false);
     }
     setError(message(cause));
@@ -157,6 +212,7 @@ function Panel() {
   async function signOut() {
     await logout();
     setData(undefined);
+    setFinance(undefined);
     setAuthenticated(false);
     setError('');
     setNotice('');
@@ -225,6 +281,7 @@ function Panel() {
       {notice && <p className="kt-notice" role="status">{notice}</p>}
 
       {section === 'Overview' && <>
+        <FinancePanel finance={finance} />
         <div className="kt-metrics">{[
           ['Customer companies', data.companies.total], ['KobeOS accounts', data.users.total],
           ['Active company plans', data.subscriptions.active], ['Modules with owners', assignedTeams.size + ' / ' + catalogue.length],
@@ -344,6 +401,7 @@ function Panel() {
       </>}
 
       {section === 'Revenue' && <>
+        <FinancePanel finance={finance} />
         <section className="kt-card"><h2>PalmPesa</h2>
           <p>{data.palmPesaConfigured ? 'Server credentials configured. Verify an existing order below.' : 'Server credentials unavailable.'}</p>
           <p>The ledger records verified app, license and mobile subscription payments. You can also check an existing order below. Amounts are gross and shown in the original currency.</p>
