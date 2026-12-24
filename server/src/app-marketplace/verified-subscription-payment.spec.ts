@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { finalFailure, verifySubscriptionPayment, validateCheckout, validateSubscriptionPhone, recordVerifiedPayment } from './verified-subscription-payment';
+import { finalFailure, verifySubscriptionPayment, validateCheckout, validateSubscriptionPhone } from './verified-subscription-payment';
 import { AppPaymentReceipt } from './app-payment-receipt.entity';
 import { LicenseService } from '../license/license.service';
 import { MobileSubscriptionService } from '../mobile-subscription/mobile-subscription.service';

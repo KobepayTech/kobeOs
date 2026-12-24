@@ -29,7 +29,7 @@ test('only confirms and clears a cart after a real checkout acknowledgement', as
   await page.getByRole('button',{name:'Shopping bag, 2 items'}).click();
   await page.getByRole('button',{name:'Checkout',exact:true}).click();
   await page.getByRole('button',{name:'Checkout',exact:true}).click();
-  let dialog=page.getByRole('dialog',{name:'Checkout',exact:true});
+  const dialog=page.getByRole('dialog',{name:'Checkout',exact:true});
   await dialog.getByPlaceholder('Full Name').fill('Synthetic Buyer');
   await dialog.getByPlaceholder('Phone Number').fill('0700000000');
   await dialog.getByRole('radio',{name:'Pickup',exact:true}).check();
