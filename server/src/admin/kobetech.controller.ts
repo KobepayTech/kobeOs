@@ -58,6 +58,11 @@ export class KobetechController {
     return { users: counts.users, companies: counts.companies, subscriptions: counts.subscriptions, ...operations };
   }
 
+  @Get('finance') @Header('Cache-Control', 'no-store')
+  finance() {
+    return this.service.finance();
+  }
+
   @Get('code') @Header('Cache-Control', 'no-store')
   codeActivity() {
     return this.code.getActivity();
