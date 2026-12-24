@@ -6,11 +6,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
+import { finalFailure, recordVerifiedPayment, validateCheckout, validateSubscriptionPhone, verifySubscriptionPayment } from './verified-subscription-payment';
 import { AppPaymentReceipt } from './app-payment-receipt.entity';
 import { randomUUID } from 'crypto';
 import {
   AppEntitlement,
-  type AppEntitlementStatus,
 } from './app-entitlement.entity';
 import { PalmPesaService, type PalmPesaCallback } from '../creators/palmpesa.service';
 import { PayPalCheckoutService } from './paypal-checkout.service';
@@ -86,16 +86,7 @@ export class AppMarketplaceService {
   }
 
   private async syncStatus(record: AppEntitlement): Promise<AppEntitlement> {
-    const current = this.view(record);
-    const status: AppEntitlementStatus =
-      current.access === 'trial' ? 'trialing' :
-        current.access === 'active' ? 'active' :
-          current.access === 'pending' ? 'pending' :
-            current.access === 'failed' ? 'failed' : 'expired';
-    if (record.status !== status) {
-      record.status = status;
-      return this.repo.save(record);
-    }
+    // View computes access from timestamps. Do not overwrite in-flight payment state.
     return record;
   }
 
@@ -129,37 +120,46 @@ export class AppMarketplaceService {
   }
 
   async initiatePalmPesa(userId: string, appId: string, msisdn: string) {
-    const record = await this.requireEntitlement(userId, appId);
-    if (record.provider === 'palmpesa' && record.status === 'pending' &&
-        record.transactionId && record.palmPesaOrderId) {
-      const previous = await this.reconcilePalmPesa(record);
-      if (previous !== 'failed') {
-        return { transactionId: record.transactionId, orderId: record.palmPesaOrderId, amount: APP_PRICE_TZS, appId };
+    validateSubscriptionPhone(msisdn);
+    const entitlement = await this.requireEntitlement(userId, appId);
+    let record = await this.repo.manager.transaction(async manager => {
+      const repo = manager.getRepository(AppEntitlement);
+      const current = await repo.findOne({ where:{id:entitlement.id}, lock:{mode:'pessimistic_write'} });
+      if (!current) throw new NotFoundException('App not found.');
+      if (current.status === 'pending') {
+        if (current.provider !== 'palmpesa') throw new BadRequestException('Complete the pending payment first.');
+        return current;
       }
-    }
-    const transactionId = `${TX_PREFIX}${randomUUID()}`;
-    const { order_id } = await this.palmPesa.requestCheckoutPayment({
-      name: `KobeOS ${this.appName(appId)}`,
-      email: `${userId}@kobeos.local`,
-      phone: msisdn,
-      amount: APP_PRICE_TZS,
-      transactionId,
-      callbackUrl: `${this.palmPesa.callbackBase.replace(/\/$/, '')}/api/app-marketplace/palmpesa/callback`,
+      current.status = 'pending';
+      current.provider = 'palmpesa';
+      current.transactionId = `${TX_PREFIX}${randomUUID()}`;
+      current.palmPesaOrderId = null;
+      current.amountTzs = APP_PRICE_TZS;
+      current.callbackPayload = null;
+      current.palmPesaTransId = null;
+      current.channel = null;
+      return repo.save(current);
     });
-    record.status = 'pending';
-    record.provider = 'palmpesa';
-    record.transactionId = transactionId;
-    record.palmPesaOrderId = order_id;
-    record.amountTzs = APP_PRICE_TZS;
-    record.callbackPayload = null;
-    record.palmPesaTransId = null;
-    record.channel = null;
-    await this.repo.save(record);
-    return { transactionId, orderId: order_id, amount: APP_PRICE_TZS, appId };
+    if (!record.palmPesaOrderId) {
+      const payment = validateCheckout(await this.palmPesa.requestCheckoutPayment({
+        name: `KobeOS ${this.appName(appId)}`,
+        email: `${userId}@kobeos.local`, phone: msisdn, amount: APP_PRICE_TZS, transactionId: record.transactionId!,
+        callbackUrl: `${this.palmPesa.callbackBase.replace(/\/$/, '')}/api/app-marketplace/palmpesa/callback`,
+      }), record.transactionId!, APP_PRICE_TZS);
+      await this.repo.update({ id: record.id, transactionId: record.transactionId! }, { palmPesaOrderId: payment.order_id });
+      record = (await this.repo.findOneBy({ transactionId: record.transactionId! }))!;
+    }
+    if (record.status === 'pending') await this.reconcilePalmPesa(record);
+    return { transactionId: record.transactionId, orderId: record.palmPesaOrderId, amount: APP_PRICE_TZS, appId };
   }
 
   async initiatePayPal(userId: string, appId: string) {
-    const record = await this.requireEntitlement(userId, appId);
+    const entitlement = await this.requireEntitlement(userId, appId);
+    return this.repo.manager.transaction(async manager => {
+    const repo = manager.getRepository(AppEntitlement);
+    const record = await repo.findOne({where:{id:entitlement.id}, lock:{mode:'pessimistic_write'}});
+    if (!record) throw new NotFoundException('App not found.');
+    if (record.provider === 'palmpesa' && record.status === 'pending') throw new BadRequestException('Complete the pending mobile money payment first.');
     const result = await this.paypal.createOrder({
       appId,
       appName: this.appName(appId),
@@ -172,8 +172,9 @@ export class AppMarketplaceService {
     record.transactionId = `paypal_${result.orderId}`;
     record.amountUsd = APP_PRICE_USD;
     record.callbackPayload = null;
-    await this.repo.save(record);
+    await repo.save(record);
     return { ...result, amount: APP_PRICE_USD, currency: 'USD', appId };
+    });
   }
 
   async capturePayPal(userId: string, appId: string, orderId: string) {
@@ -216,11 +217,11 @@ export class AppMarketplaceService {
   async paymentStatus(userId: string, transactionId: string) {
     const record = await this.repo.findOne({ where: { userId, transactionId } });
     if (!record) throw new NotFoundException('Payment transaction not found.');
-    if (record.provider === 'palmpesa' && record.palmPesaOrderId) {
-      await this.reconcilePalmPesa(record);
+    if (record.provider === 'palmpesa') {
+      const status = await this.reconcilePalmPesa(record);
       const latest = await this.requireEntitlement(userId, record.appId);
       return {
-        status: this.view(latest).access,
+        status,
         appId: latest.appId,
         periodEndsAt: latest.currentPeriodEndsAt?.getTime() ?? null,
       };
@@ -234,39 +235,14 @@ export class AppMarketplaceService {
 
   async reconcilePalmPesaCallback(transactionId: string, orderId: string): Promise<void> {
     if (!transactionId?.startsWith(TX_PREFIX) || !orderId?.startsWith('PALMPESAV2')) return;
-    const record = await this.repo.findOne({
-      where: { transactionId, palmPesaOrderId: orderId, provider: 'palmpesa' },
-    });
-    if (record) await this.reconcilePalmPesa(record);
+    const record = await this.repo.findOne({ where: { transactionId, provider: 'palmpesa' } });
+    if (record) await this.reconcilePalmPesa(record, orderId);
   }
 
   async reconcileRecordedPalmPesa(transactionId: string) {
     const record = await this.repo.findOne({ where: { transactionId, provider: 'palmpesa' } });
     if (!record?.palmPesaOrderId) throw new NotFoundException('PalmPesa order not found.');
-    if (await this.repo.manager.getRepository(AppPaymentReceipt).existsBy({ transactionId })) return { status: 'active' };
-    const orderId = record.palmPesaOrderId;
-    if (orderId.startsWith('PALMPESAV2') && record.callbackPayload?.status !== 'COMPLETED') {
-      return { status: await this.reconcilePalmPesa(record) };
-    }
-    if (orderId.startsWith('PALMPESAV2')) {
-      const payment = await this.palmPesa.checkoutPaymentStatus(orderId);
-      if (payment.order_id !== orderId || payment.transaction_id !== transactionId ||
-          payment.currency !== 'TZS' || Number(payment.amount) !== Number(record.amountTzs)) {
-        throw new BadRequestException('PalmPesa payment details do not match this subscription.');
-      }
-      if (payment.status === 'COMPLETED') await this.recordReceipt(this.repo.manager, record, 'palmpesa', orderId);
-      return { status: payment.status };
-    }
-    const result = await this.palmPesa.getOrderStatus(orderId);
-    const payment = result.data?.find(item => item.order_id === orderId && item.reference === transactionId);
-    if (!payment || Number(payment.amount) !== Number(record.amountTzs)) {
-      throw new BadRequestException('PalmPesa order details do not match the subscription.');
-    }
-    if (payment.payment_status === 'COMPLETED') {
-      if (record.callbackPayload?.payment_status !== 'COMPLETED') await this.reconcilePalmPesa(record);
-      await this.recordReceipt(this.repo.manager, record, 'palmpesa', orderId);
-    }
-    return { status: payment.payment_status };
+    return { status: await this.reconcilePalmPesa(record) };
   }
 
   private async recordReceipt(
@@ -286,48 +262,30 @@ export class AppMarketplaceService {
     }).orIgnore().execute();
   }
 
-  private async reconcilePalmPesa(record: AppEntitlement): Promise<'active' | 'pending' | 'failed'> {
-    if (record.callbackPayload?.status === 'COMPLETED' || record.callbackPayload?.payment_status === 'COMPLETED') {
-      return 'active';
-    }
-    if (!record.palmPesaOrderId) return 'pending';
-    if (!record.palmPesaOrderId.startsWith('PALMPESAV2')) {
-      const result = await this.palmPesa.getOrderStatus(record.palmPesaOrderId);
-      const payment = result.data?.find((item) => item.order_id === record.palmPesaOrderId);
-      if (!payment || Number(payment.amount) !== Number(record.amountTzs)) return 'pending';
-      if (payment.payment_status === 'COMPLETED' || payment.payment_status === 'FAILED') {
-        await this.handlePalmPesaCallback({
-          order_id: payment.order_id,
-          reference: record.transactionId ?? undefined,
-          payment_status: payment.payment_status,
-          data: [payment],
-        });
-        return payment.payment_status === 'COMPLETED' ? 'active' : 'failed';
-      }
-      return 'pending';
-    }
-    const payment = await this.palmPesa.checkoutPaymentStatus(record.palmPesaOrderId);
-    if (payment.transaction_id !== record.transactionId ||
-        payment.order_id !== record.palmPesaOrderId ||
-        payment.currency !== 'TZS' || Number(payment.amount) !== Number(record.amountTzs)) {
-      throw new BadRequestException('PalmPesa payment details do not match this subscription.');
-    }
-    const settled = payment.status === 'COMPLETED';
-    const failed = ['CANCELLED', 'REJECTED', 'INITIATION_FAILED', 'EXPIRED'].includes(payment.status);
-    if (!settled && !failed) return 'pending';
-
-    await this.repo.manager.transaction(async (manager) => {
+  private async reconcilePalmPesa(record: AppEntitlement, orderId?: string): Promise<'active' | 'pending' | 'failed'> {
+    if (!record.transactionId || record.provider !== 'palmpesa') return 'pending';
+    if (await this.repo.manager.getRepository(AppPaymentReceipt).existsBy({ transactionId: record.transactionId })) return 'active';
+    const payment = await verifySubscriptionPayment(this.palmPesa, record, orderId);
+    if (!payment || (payment.status !== 'COMPLETED' && !finalFailure(payment.status))) return 'pending';
+    return this.repo.manager.transaction(async manager => {
       const repo = manager.getRepository(AppEntitlement);
-      const current = await repo.findOne({ where: { id: record.id }, lock: { mode: 'pessimistic_write' } });
-      if (!current || current.transactionId !== payment.transaction_id ||
-          current.callbackPayload?.status === 'COMPLETED') return;
-      if (settled) this.activate(current);
-      else current.status = 'failed';
-      current.callbackPayload = { ...payment };
+      const current = await repo.findOne({where:{id:record.id}, lock:{mode:'pessimistic_write'}});
+      if (!current || current.provider !== 'palmpesa' || current.transactionId !== payment.transactionId ||
+          (current.palmPesaOrderId && current.palmPesaOrderId !== payment.orderId)) return 'pending';
+      if (await manager.getRepository(AppPaymentReceipt).existsBy({ transactionId: payment.transactionId })) return 'active';
+      if (payment.status !== 'COMPLETED') {
+        if (current.status === 'pending') await repo.update(current.id, {status:'failed'});
+        return 'failed';
+      }
+      if (current.callbackPayload?.status !== 'COMPLETED' && current.callbackPayload?.payment_status !== 'COMPLETED') this.activate(current);
+      current.palmPesaOrderId = payment.orderId;
+      current.palmPesaTransId = payment.reference ?? null;
+      current.channel = payment.channel ?? null;
+      current.callbackPayload = {status:'COMPLETED', verified:true};
       await repo.save(current);
-      if (settled) await this.recordReceipt(manager, current, 'palmpesa', payment.order_id);
+      await recordVerifiedPayment(manager, payment, Number(current.amountTzs), current.appId);
+      return 'active';
     });
-    return settled ? 'active' : 'failed';
   }
 
   private activate(record: AppEntitlement) {
@@ -339,30 +297,9 @@ export class AppMarketplaceService {
   }
 
   async handlePalmPesaCallback(payload: PalmPesaCallback): Promise<void> {
-    const transactionId = payload.reference ?? payload.order_id;
-    if (!transactionId?.startsWith(TX_PREFIX)) return;
-    const record = await this.repo.findOne({ where: { transactionId } });
-    if (!record) {
-      this.logger.warn(`App payment callback for unknown transaction ${transactionId}.`);
-      return;
-    }
-    if (record.provider !== 'palmpesa' || record.palmPesaOrderId?.startsWith('PALMPESAV2')) return;
-    const previousCallback = record.callbackPayload as PalmPesaCallback | null | undefined;
-    if (
-      payload.payment_status === 'COMPLETED' &&
-      previousCallback?.payment_status === 'COMPLETED'
-    ) {
-      this.logger.log(`Ignoring duplicate app payment callback for ${transactionId}.`);
-      return;
-    }
-    record.callbackPayload = payload as unknown as Record<string, unknown>;
-    if (payload.payment_status === 'COMPLETED') {
-      this.activate(record);
-      record.palmPesaTransId = payload.data?.[0]?.transid ?? null;
-      record.channel = payload.data?.[0]?.channel ?? null;
-    } else if (payload.payment_status === 'FAILED') {
-      record.status = 'failed';
-    }
-    await this.repo.save(record);
+    const tx = payload.reference ?? '';
+    if (!tx.startsWith(TX_PREFIX)) return;
+    const record = await this.repo.findOne({ where: {transactionId:tx, provider:'palmpesa'} });
+    if (record) await this.reconcilePalmPesa(record, payload.order_id);
   }
 }

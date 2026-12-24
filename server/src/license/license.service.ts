@@ -5,7 +5,9 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { MoreThan, Repository } from 'typeorm';
+import { finalFailure, recordVerifiedPayment, validateCheckout, validateSubscriptionPhone, verifySubscriptionPayment } from '../app-marketplace/verified-subscription-payment';
+import { AppPaymentReceipt } from '../app-marketplace/app-payment-receipt.entity';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID } from 'crypto';
 import { OsLicense, OS_LICENSE_PRICES } from './os-license.entity';
@@ -129,77 +131,79 @@ export class LicenseService {
   // ── Initiate payment ──────────────────────────────────────────────────────
 
   async initiate(userId: string, dto: InitiateLicenseDto) {
+    validateSubscriptionPhone(dto.msisdn);
     const amount = OS_LICENSE_PRICES[dto.plan];
-    const transactionId = `lic_${randomUUID()}`;
-
-    const { order_id } = await this.palmPesa.initiatePayment({
-      name: 'KobeOS User',
-      email: `${userId}@kobeos.local`,
-      phone: dto.msisdn,
-      amountTzs: amount,
-      transactionId,
-      description: `KobeOS ${dto.plan} license — 30 days`,
+    if (!amount) throw new BadRequestException('Unknown plan');
+    let license = await this.repo.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`license:${userId}`]);
+      const repo = manager.getRepository(OsLicense);
+      const pending = await repo.findOne({ where: { userId, status: 'pending' } });
+      if (pending) {
+        if (pending.plan !== dto.plan) throw new BadRequestException('Check your existing pending payment before changing plan.');
+        return pending;
+      }
+      return repo.save(repo.create({ userId, plan: dto.plan, amountTzs: amount, transactionId: `lic_${randomUUID()}`, status: 'pending' }));
     });
-
-    const license = this.repo.create({
-      userId,
-      plan: dto.plan,
-      amountTzs: amount,
-      transactionId,
-      palmPesaOrderId: order_id,
-      status: 'pending',
-    });
-    await this.repo.save(license);
-
-    return { transactionId, orderId: order_id, amount, plan: dto.plan };
+    if (!license.palmPesaOrderId) {
+      const payment = validateCheckout(await this.palmPesa.requestCheckoutPayment({
+        name: 'KobeOS User', email: `${userId}@kobeos.local`, phone: dto.msisdn, amount,
+        transactionId: license.transactionId, callbackUrl: `${this.palmPesa.callbackBase.replace(/\/$/, '')}/api/license/palmpesa/callback`,
+      }), license.transactionId, amount);
+      await this.repo.update({ id: license.id, transactionId: license.transactionId }, { palmPesaOrderId: payment.order_id });
+      license = (await this.repo.findOneBy({ id: license.id }))!;
+    }
+    if (license.status === 'pending') await this.reconcile(license);
+    return { transactionId: license.transactionId, orderId: license.palmPesaOrderId, amount, plan: dto.plan };
   }
 
-  // ── Handle PalmPesa callback ──────────────────────────────────────────────
-
   async handleCallback(payload: PalmPesaCallback): Promise<void> {
-    // PalmPesa sends the reference (our transactionId) in the callback
-    const transactionId = payload.reference ?? payload.order_id;
-    if (!transactionId) return;
+    await this.reconcileByReference(payload.reference ?? '', payload.order_id);
+  }
 
-    const license = await this.repo.findOne({ where: { transactionId } });
-    if (!license) {
-      this.logger.warn(`License callback for unknown transactionId: ${transactionId}`);
-      return;
-    }
+  async reconcileByReference(transactionId: string, orderId?: string) {
+    if (!transactionId.startsWith('lic_')) return;
+    const license = await this.repo.findOneBy({ transactionId });
+    if (license) return this.reconcile(license, orderId);
+  }
 
-    license.callbackPayload = payload as unknown as Record<string, unknown>;
-
-    if (payload.payment_status === 'COMPLETED') {
-      const now = Date.now();
-      const expiresAt = new Date(now + LICENSE_DURATION_MS);
-
-      const tokenPayload: LicensePayload = {
-        userId: license.userId,
-        plan: license.plan,
-        issuedAt: now,
-        expiresAt: expiresAt.getTime(),
-      };
-
-      license.licenseToken = buildToken(tokenPayload, this.hmacSecret);
-      license.palmPesaTransId = payload.data?.[0]?.transid ?? null;
-      license.channel = payload.data?.[0]?.channel ?? null;
-      license.expiresAt = expiresAt;
-      license.status = 'active';
-
-      this.logger.log(`License activated for user ${license.userId} (plan: ${license.plan})`);
-    } else if (payload.payment_status === 'FAILED') {
-      license.status = 'failed';
-    }
-
-    await this.repo.save(license);
+  private async reconcile(license: OsLicense, orderId?: string) {
+    if (await this.repo.manager.getRepository(AppPaymentReceipt).existsBy({ transactionId: license.transactionId })) return;
+    const payment = await verifySubscriptionPayment(this.palmPesa, license, orderId);
+    if (!payment || (payment.status !== 'COMPLETED' && !finalFailure(payment.status))) return;
+    await this.repo.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`license:${license.userId}`]);
+      const repo = manager.getRepository(OsLicense);
+      const current = await repo.findOne({ where: { id: license.id }, lock: { mode: 'pessimistic_write' } });
+      if (!current || current.transactionId !== payment.transactionId ||
+          (current.palmPesaOrderId && current.palmPesaOrderId !== payment.orderId)) return;
+      if (await manager.getRepository(AppPaymentReceipt).existsBy({transactionId: current.transactionId})) return;
+      if (payment.status !== 'COMPLETED') {
+        if (current.status === 'pending') await repo.update(current.id, { status: 'failed' });
+        return;
+      }
+      if (!current.licenseToken || !current.expiresAt || !['active','expired'].includes(current.status)) {
+        const previous = await repo.findOne({ where: { userId: current.userId, status: 'active' }, order: {expiresAt:'DESC'} });
+        const now = Date.now();
+        const expiresAt = new Date(Math.max(now, previous?.expiresAt?.getTime() ?? 0) + LICENSE_DURATION_MS);
+        current.licenseToken = buildToken({ userId: current.userId, plan: current.plan, issuedAt: now, expiresAt: expiresAt.getTime() }, this.hmacSecret);
+        current.expiresAt = expiresAt;
+        current.status = 'active';
+      }
+      current.palmPesaOrderId = payment.orderId;
+      current.palmPesaTransId = payment.reference ?? null;
+      current.channel = payment.channel ?? null;
+      current.callbackPayload = { status:'COMPLETED', verified:true };
+      await repo.save(current);
+      await recordVerifiedPayment(manager, payment, Number(current.amountTzs), 'kobeos-license');
+    });
   }
 
   // ── Poll for activation (client polls after USSD push) ───────────────────
 
   async getActiveLicense(userId: string): Promise<{ token: string; expiresAt: number } | null> {
     const license = await this.repo.findOne({
-      where: { userId, status: 'active' },
-      order: { createdAt: 'DESC' },
+      where: { userId, status: 'active', expiresAt: MoreThan(new Date()) },
+      order: { expiresAt: 'DESC' },
     });
 
     if (!license || !license.licenseToken || !license.expiresAt) return null;
@@ -220,9 +224,13 @@ export class LicenseService {
   // ── Status check (for UI polling) ────────────────────────────────────────
 
   async getPendingStatus(userId: string, transactionId: string) {
-    const license = await this.repo.findOne({ where: { userId, transactionId } });
+    let license = await this.repo.findOne({ where: { userId, transactionId } });
     if (!license) throw new NotFoundException('Transaction not found');
 
+    if (license.transactionId.startsWith('lic_') && license.palmPesaOrderId) {
+      await this.reconcile(license);
+      license = (await this.repo.findOneBy({ id: license.id }))!;
+    }
     const result: Record<string, unknown> = { status: license.status };
 
     if (license.status === 'active' && license.licenseToken) {
@@ -237,8 +245,8 @@ export class LicenseService {
 
   async renew(userId: string, msisdn: string): Promise<ReturnType<LicenseService['initiate']>> {
     const current = await this.repo.findOne({
-      where: { userId, status: 'active' },
-      order: { createdAt: 'DESC' },
+      where: { userId, status: 'active', expiresAt: MoreThan(new Date()) },
+      order: { expiresAt: 'DESC' },
     });
     if (!current) throw new BadRequestException('No active license to renew');
     return this.initiate(userId, { plan: current.plan, msisdn });

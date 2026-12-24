@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { verifySubscriptionPayment, recordVerifiedPayment } from './verified-subscription-payment';
 import { PalmPesaService } from '../creators/palmpesa.service';
 import { OsLicense } from '../license/os-license.entity';
 import { MobileSubscription } from '../mobile-subscription/mobile-subscription.entity';
@@ -23,18 +24,18 @@ export class LegacySubscriptionReceiptsService {
       ? await this.mobile.findOneBy({ transactionId })
       : await this.licenses.findOneBy({ transactionId });
     if (!row?.palmPesaOrderId) throw new NotFoundException('PalmPesa order not found.');
-    const orderId = row.palmPesaOrderId;
-    const response = await this.palmPesa.getOrderStatus(orderId);
-    const order = response.data?.find(item => item.order_id === orderId && item.reference === transactionId);
-    if (!order || Number(order.amount) !== Number(row.amountTzs)) {
-      throw new BadRequestException('PalmPesa order details do not match the subscription.');
+    const order = await verifySubscriptionPayment(this.palmPesa, row);
+    if (!order) throw new BadRequestException('PalmPesa order cannot be verified.');
+    if (order.status === 'COMPLETED') {
+      // Normal settlement writes the receipt and entitlement in a single transaction.
+      // Historical receipt recovery may only register an already activated subscription.
+      const settled = mobile
+        ? row.callbackPayload?.payment_status === 'COMPLETED' || row.callbackPayload?.status === 'COMPLETED'
+        : !!(row as OsLicense).licenseToken && !!(row as OsLicense).expiresAt;
+      if (!settled) throw new BadRequestException('Verified payment needs subscription settlement before receipt recovery.');
+      await recordVerifiedPayment(this.receipts.manager, order, Number(row.amountTzs),
+        mobile && (row as MobileSubscription).pendingModuleId ? `mobile-${(row as MobileSubscription).pendingModuleId}` : mobile ? 'mobile-workspace' : 'kobeos-license');
     }
-    if (order.payment_status === 'COMPLETED') {
-      await this.receipts.createQueryBuilder().insert().values({
-        transactionId, orderId, appId: mobile ? 'mobile-workspace' : 'kobeos-license',
-        amount: row.amountTzs, provider: 'palmpesa', currency: 'TZS',
-      }).orIgnore().execute();
-    }
-    return { status: order.payment_status };
+    return { status: order.status };
   }
 }
