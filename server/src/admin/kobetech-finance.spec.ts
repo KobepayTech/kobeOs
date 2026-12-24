@@ -26,8 +26,7 @@ describe('owner-only finance report adapter', () => {
   it('rejects duplicate currency rows', () => expect(parseMoney([...base.grossCollections, ...base.grossCollections])).toBeNull());
   it.each(['http://wifi.example.com/api/internal/finance-report', 'https://localhost/api/internal/finance-report',
     'https://127.0.0.1/api/internal/finance-report', 'https://wifi.example.com/api/internal/finance-report?token=x',
-    'https://x:y@wifi.example.com/api/internal/finance-report','https://wifi.example.com/other','https://wifi.example.com:8443/api/internal/finance-report'])
-    ('rejects unsafe destinations %s', value => expect(validFinanceUrl(value, 'kobewifi')).toBeNull());
+    'https://x:y@wifi.example.com/api/internal/finance-report','https://wifi.example.com/other','https://wifi.example.com:8443/api/internal/finance-report'])('rejects unsafe destinations %s', value => expect(validFinanceUrl(value, 'kobewifi')).toBeNull());
   it('does not call with absent or weak credentials', async () => {
     const fetcher = jest.fn();
     expect((await fetchFinanceReport('kobewifi', url, 'short', now, fetcher)).status).toBe('not_configured');
