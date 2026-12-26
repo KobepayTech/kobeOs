@@ -397,3 +397,43 @@
 @keyframes lala-enter { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 360px) { .lala-header { padding: 0 18px; } .lala-header-note { font-size: 8px; letter-spacing: 1.5px; } .lala-search-card { margin-left: 23px; margin-right: 23px; padding: 13px; } .lala-search-dates { gap: 7px; } .lala-search-dates input { font-size: 10px; } .lala-hotel-bottom b { font-size: 12px; } .lala-view-stay { font-size: 8px; } .lala-room-card img { width: 80px; } .lala-hero-copy { padding-left: 20px; } .lala-filter-bar { gap: 12px; } }
 @media (prefers-reduced-motion: reduce) { .lala-world *, .lala-world *::before, .lala-world *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+
+/* Public booking pages */
+.lala-world {
+  --lala-ink: #17332d;
+  --lala-muted: #526562;
+  --lala-paper: #f7faf9;
+  --lala-orange: #12695b;
+  --lala-line: #d9e5e0;
+  background: #edf4f1;
+}
+.lala-frame, .lala-detail { background: var(--lala-paper); }
+.lala-world .lala-header { color: var(--lala-ink); background: #fff; border-bottom: 1px solid var(--lala-line); }
+.lala-world .lala-header :is(.lala-header-note, .lala-wordmark > svg, .lala-wordmark > span, .lala-icon-button) { color: var(--lala-orange); }
+.lala-hero { margin: 14px 12px 0; min-height: 164px; border-radius: 20px; background: #e1f2eb; }
+.lala-hero > img { width: 56%; opacity: 1; }
+.lala-hero-shade { background: linear-gradient(90deg, #e1f2eb 48%, #e1f2eb00 95%); }
+.lala-hero-copy { max-width: 75%; padding: 20px 20px 34px; color: var(--lala-ink); }
+.lala-world .lala-hero h1 { font-size: clamp(1.9rem, 5vw, 3.3rem); letter-spacing: -.055em; }
+.lala-hero-copy > p { color: var(--lala-muted); font-size: .9rem; }
+.lala-hero-stamp { display: none; }
+.lala-world .lala-primary:hover:not(:disabled) { background: #0d5247; }
+.lala-search-tabs > span, .lala-bottom-nav button.is-active { color: var(--lala-orange); border-bottom-color: var(--lala-orange); }
+.lala-destination-pills button.is-active { background: var(--lala-orange); }
+.lala-stay-filters { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-bottom: 15px; }
+.lala-stay-filters label { display: flex; align-items: center; gap: 6px; font-size: .875rem; }
+.lala-stay-filters input { accent-color: var(--lala-orange); }
+.lala-stay-total { display: block; margin-top: 3px; }
+.lala-hotel-card { background: white; border: 1px solid var(--lala-line); border-radius: 17px; overflow: hidden; }
+.lala-hotel-image { border-radius: 0; }
+.lala-world .lala-hotel-info { padding: 12px; }
+.lala-world .lala-hotel-bottom .lala-stay-total, .lala-world .lala-photo-badge { font-size: .8rem; }
+@media (min-width: 840px) {
+  .lala-frame, .lala-bottom-nav { max-width: 1150px; }
+  .lala-bottom-nav { width: min(100%, 1150px); }
+  .lala-discover { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; }
+  .lala-discover > * { grid-column: 1 / -1; }
+  .lala-results { display: grid; grid-template-columns: subgrid; }
+  .lala-results > :not(.lala-hotel-card) { grid-column: 1 / -1; }
+  .lala-hotel-image { height: 205px; }
+}

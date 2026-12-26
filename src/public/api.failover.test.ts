@@ -8,6 +8,7 @@ describe('public API dual-origin failover', () => {
     vi.resetModules();
     vi.stubEnv('VITE_API_BASE', PRIMARY);
     vi.stubEnv('VITE_API_FALLBACK_BASE', BACKUP);
+    vi.stubEnv('VITE_LALA_API_BASE', '');
   });
 
   afterEach(() => {
@@ -34,6 +35,22 @@ describe('public API dual-origin failover', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe(`${PRIMARY}/lala-public/search`);
     expect(String(fetchMock.mock.calls[1][0])).toBe(`${BACKUP}/lala-public/search`);
     expect(publicApiBase()).toBe(BACKUP);
+  });
+
+  it('keeps Lala requests on the configured cloud database', async () => {
+    vi.stubEnv('VITE_LALA_API_BASE', 'https://lala-cloud.example/api/');
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 201 }));
+    const { publicApi, publicApiBase } = await import('./api');
+
+    await expect(publicApi('/lala-public/search')).rejects.toThrow('API 503');
+    await publicApi('/lala-public/bookings', { method: 'POST', body: '{}' });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://lala-cloud.example/api/lala-public/search',
+      'https://lala-cloud.example/api/lala-public/bookings',
+    ]);
+    expect(publicApiBase()).toBe(PRIMARY);
   });
 
   it('does not fail over ordinary 4xx application responses', async () => {

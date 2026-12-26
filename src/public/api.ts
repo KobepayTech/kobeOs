@@ -16,6 +16,8 @@ const PRIMARY_PUBLIC_API_BASE =
 const FALLBACK_PUBLIC_API_BASE =
   (import.meta.env.VITE_API_FALLBACK_BASE as string | undefined)?.trim() || '';
 
+const LALA_PUBLIC_API_BASE = (import.meta.env.VITE_LALA_API_BASE as string | undefined)?.trim().replace(/\/$/, '') || '';
+
 const PUBLIC_API_BASES = Array.from(new Set(
   [PRIMARY_PUBLIC_API_BASE, FALLBACK_PUBLIC_API_BASE]
     .map((value) => value.replace(/\/$/, ''))
@@ -108,11 +110,14 @@ async function chooseWriteBase(): Promise<string> {
 }
 
 /** Resolve uploaded `/api/media/...` paths against the most recently healthy API host. */
-export function publicAssetUrl(value?: string | null): string {
+export function publicAssetUrl(value?: string | null, base = publicApiBase()): string {
   if (!value) return '';
   if (/^https?:\/\//i.test(value) || value.startsWith('data:') || value.startsWith('blob:')) return value;
-  const base = publicApiBase();
   return `${base}${value.startsWith('/api') ? value.slice(4) : value}`;
+}
+
+export function lalaAssetUrl(value?: string | null): string {
+  return publicAssetUrl(value, LALA_PUBLIC_API_BASE || publicApiBase());
 }
 
 /**
@@ -198,7 +203,10 @@ export async function publicApi<T = unknown>(path: string, init: RequestInit = {
 
   const method = (init.method || 'GET').toUpperCase();
   const isRead = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-  const bases = requiredBase ? [requiredBase] : isRead ? PUBLIC_API_BASES : [await chooseWriteBase()];
+  // Lala identity and reservations must share the designated cloud database.
+  // Other callers (e.g. cashier pairing) can pin their own workflows.
+  const pinnedBase = (path.startsWith('/lala-public/') ? LALA_PUBLIC_API_BASE : '') || requiredBase;
+  const bases = pinnedBase ? [pinnedBase] : isRead ? PUBLIC_API_BASES : [await chooseWriteBase()];
   let lastError: Error | null = null;
 
   for (let index = 0; index < bases.length; index += 1) {
@@ -221,7 +229,7 @@ export async function publicApi<T = unknown>(path: string, init: RequestInit = {
         throw error;
       }
 
-      if (!requiredBase) {
+      if (!pinnedBase) {
         lastHealthyBase = base;
         lastHealthyAt = Date.now();
       }

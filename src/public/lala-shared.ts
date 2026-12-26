@@ -1,5 +1,5 @@
-export interface LalaRoom { id: string; roomNumber: string; type: string; rate: number; currency: string; capacity: number; imageUrl: string }
-export interface LalaHotel { hotel: { id: string; slug: string; name: string; location: string; phone: string; currency: string; logoUrl?: string }; profile: { description: string; amenities: string[]; images: string[]; guestRating: number; verifiedReviewCount: number; lastMinuteEnabled: boolean }; availableRooms: LalaRoom[]; foodAvailable?: boolean; verifiedAvailabilityAt: string }
+export interface LalaRoom { id: string; roomNumber: string; type: string; rate: number; currency: string; capacity: number; imageUrl: string; bookingMode?: 'instant' | 'request' }
+export interface LalaHotel { hotel: { id: string; slug: string; name: string; location: string; phone: string; currency: string; logoUrl?: string }; profile: { description: string; amenities: string[]; images: string[]; guestRating: number; verifiedReviewCount: number; lastMinuteEnabled: boolean; freeCancellation?: boolean; cancellationTerms?: string }; availableRooms: LalaRoom[]; foodAvailable?: boolean; verifiedAvailabilityAt: string }
 export interface LalaPassportData {
   passport: { passportNumber: string; name: string; phone: string; nationality: string };
   rewards: null | { points: number; tier: string; verifiedStays: number };

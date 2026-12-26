@@ -4,7 +4,7 @@ import Lala from './Lala';
 import type { LalaHotel } from './lala-shared';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('./api', () => ({ publicApi: api, publicAssetUrl: (value?: string) => value || '' }));
+vi.mock('./api', () => ({ publicApi: api, lalaAssetUrl: (value?: string) => value || '' }));
 vi.mock('@/hooks/usePwaManifest', () => ({ usePwaManifest: vi.fn() }));
 const hotel: LalaHotel = {
   hotel: { id: 'hotel-one', slug: 'coast-house', name: 'Coast House', location: 'Dar es Salaam', phone: '+255700000000', currency: 'TZS' },
@@ -87,8 +87,8 @@ describe('Lala mobile guest journeys', () => {
     expect(writes).toHaveLength(1);
     expect(JSON.parse(writes[0][1].body)).toMatchObject({ hotelId: 'hotel-one', roomId: 'room-one', passportToken: 'passport-token', checkIn: date(start), checkOut: date(end) });
     expect(JSON.parse(api.mock.calls.find(([path]) => path === '/lala-public/passports')?.[1].body)).toMatchObject({ phoneToken: 'verified-phone' });
-    expect(screen.getByRole('status')).toHaveTextContent('Arrange payment with the hotel');
-    expect(await screen.findByText('PENDING')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Request sent to Coast House');
+    expect(await screen.findByText('Request sent')).toBeVisible();
   });
 
   it('does not show a success state when the reservation fails', async () => {

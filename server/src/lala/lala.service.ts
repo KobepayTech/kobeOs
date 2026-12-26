@@ -1,10 +1,13 @@
 import { LalaIdentityService } from './lala-identity.service';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
-import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { HotelBooking, HotelGuest, HotelMenuItem, HotelRoom, HotelTenant } from '../hotel/hotel.entity';
 import { PlatformEventsService, PlatformNotificationService } from '../platform/platform.service';
+import { CloudOutboxRecord, CloudRoomAllotment } from '../cloud-continuity/continuity.entity';
+import { blocksLocalSale, windowsOverlap } from '../cloud-continuity/continuity.rules';
+import type { CloudBookingPayload } from '../cloud-continuity/continuity.service';
 import { normalizePhone } from '../commerce/commerce.rules';
 import {
   HotelLoyaltyAccount, HotelLoyaltyProgram, LalaGuestFolio, LalaHotelOffer, LalaHotelProfile,
@@ -17,6 +20,7 @@ const dateOnly = (value: string | Date) => new Date(value).toISOString().slice(0
 
 @Injectable()
 export class LalaService {
+  private readonly logger = new Logger(LalaService.name);
   constructor(
     private readonly ds: DataSource,
     @InjectRepository(LalaHotelProfile) private readonly profiles: Repository<LalaHotelProfile>,
@@ -59,9 +63,23 @@ export class LalaService {
     return this.hotels.find({ where: { ownerId }, order: { createdAt: 'ASC' } }).then(async (hotels) => Promise.all(hotels.map(async (hotel) => ({
       hotel,
       profile: await this.profiles.findOne({ where: { ownerId, hotelId: hotel.id } }),
+      rooms: await this.rooms.find({ where: { ownerId, hotelId: hotel.id }, select: ['id', 'roomNumber', 'type', 'status'], order: { roomNumber: 'ASC' } }),
+      pendingCloudBookings: await this.bookings.find({
+        where: { ownerId, hotelId: hotel.id, cloudOriginId: Not(IsNull()), status: 'PENDING' },
+        select: ['id', 'roomId', 'checkIn', 'checkOut', 'guestCount'], order: { createdAt: 'DESC' },
+      }),
+      allotments: await this.repo(CloudRoomAllotment).find({ where: { ownerId, hotelId: hotel.id, status: 'ACTIVE' }, order: { fromDate: 'ASC' } }),
       roomTypes: await this.roomTypes.find({ where: { ownerId, hotelId: hotel.id } }),
       loyalty: await this.repo(HotelLoyaltyProgram).findOne({ where: { ownerId, hotelId: hotel.id } }),
     }))));
+  }
+
+  async decideCloudRequest(ownerId: string, hotelId: string, bookingId: string, status: 'CONFIRMED' | 'CANCELLED') {
+    const result = await this.bookings.update(
+      { id: bookingId, ownerId, hotelId, status: 'PENDING', cloudOriginId: Not(IsNull()) }, { status },
+    );
+    if (!result.affected) throw new ConflictException('This booking request is no longer pending.');
+    return { id: bookingId, status };
   }
 
   async setInventory(ownerId: string, hotelId: string, input: { roomTypeId: string; from: string; to: string; availableRooms: number; rate: number; currency?: string }) {
@@ -78,6 +96,31 @@ export class LalaService {
       rows.push(await this.inventory.save(row));
     }
     return rows;
+  }
+
+  private cloudBookingEnabled() {
+    return process.env.LALA_CLOUD_BOOKING_ENABLED === 'true' && !process.env.CONTINUITY_PEER_URL;
+  }
+
+  private async bookingMode(manager: EntityManager, room: HotelRoom, checkIn?: string, checkOut?: string) {
+    if (!checkIn || !checkOut) return 'request';
+    const allotments = await manager.getRepository(CloudRoomAllotment).find({
+      where: { ownerId: room.ownerId, hotelId: room.hotelId ?? undefined, roomId: room.id },
+    });
+    if (this.cloudBookingEnabled()) {
+      const active = allotments.filter(a => a.status === 'ACTIVE')
+        .sort((a, b) => dateOnly(a.fromDate).localeCompare(dateOnly(b.fromDate)));
+      let coveredThrough = checkIn;
+      for (const allotment of active) {
+        const from = dateOnly(allotment.fromDate);
+        const to = dateOnly(allotment.toDate);
+        if (from <= coveredThrough && to > coveredThrough) coveredThrough = to;
+      }
+      return coveredThrough >= checkOut ? 'instant' : 'request';
+    }
+    const ownedByCloud = allotments.some(a => blocksLocalSale(a.status, a.acknowledgedAt)
+      && windowsOverlap(new Date(checkIn), new Date(checkOut), new Date(a.fromDate), new Date(a.toDate)));
+    return ownedByCloud ? 'blocked' : 'request';
   }
 
   private async availableRoomIds(hotelId: string, checkIn?: string, checkOut?: string) {
@@ -140,12 +183,18 @@ export class LalaService {
       if (query.lastMinute === 'true' && !(profile?.lastMinuteEnabled ?? true)) continue;
       const available = await this.availableRoomIds(hotel.id, query.checkIn, query.checkOut);
       const guestCount = Number(query.guests) || 1;
-      const eligible = available.filter((r) => r.capacity >= guestCount && (!query.maxPrice || Number(r.rate) <= Number(query.maxPrice)));
+      const candidates = available.filter((r) => r.capacity >= guestCount && (!query.maxPrice || Number(r.rate) <= Number(query.maxPrice)));
+      const eligible = (await Promise.all(candidates.map(async room => ({
+        id: room.id, roomNumber: room.roomNumber, type: room.type, rate: Number(room.rate),
+        currency: room.currency, capacity: room.capacity, imageUrl: room.imageUrl ?? '',
+        bookingMode: await this.bookingMode(this.ds.manager, room, query.checkIn, query.checkOut),
+      })))).filter(room => room.bookingMode !== 'blocked'
+        && (room.bookingMode === 'instant' || !this.cloudBookingEnabled() || profile?.policies?.allowCloudRequests === true));
       if (!eligible.length) continue;
       rows.push({
         hotel: { id: hotel.id, slug: hotel.slug, name: hotel.name, location: hotel.location, phone: hotel.phone, currency: hotel.currency, logoUrl: hotel.logoUrl },
-        profile: profile ? { description: profile.description, amenities: profile.amenities, images: profile.images, guestRating: profile.guestRating, verifiedReviewCount: profile.verifiedReviewCount, lastMinuteEnabled: profile.lastMinuteEnabled, reverseOffersEnabled: profile.reverseOffersEnabled } : defaultProfile,
-        availableRooms: eligible.map((r) => ({ id: r.id, roomNumber: r.roomNumber, type: r.type, rate: Number(r.rate), currency: r.currency, capacity: r.capacity, imageUrl: r.imageUrl ?? '' })),
+        profile: profile ? { description: profile.description, amenities: profile.amenities, images: profile.images, freeCancellation: profile.policies?.freeCancellation === true, cancellationTerms: typeof profile.policies?.cancellationTerms === 'string' ? profile.policies.cancellationTerms : '', guestRating: profile.guestRating, verifiedReviewCount: profile.verifiedReviewCount, lastMinuteEnabled: profile.lastMinuteEnabled, reverseOffersEnabled: profile.reverseOffersEnabled } : defaultProfile,
+        availableRooms: eligible,
         foodAvailable: foodHotelIds.has(hotel.id) || foodOwnerIds.has(hotel.ownerId),
         verifiedAvailabilityAt: new Date().toISOString(),
       });
@@ -179,7 +228,7 @@ export class LalaService {
     ]);
     const activeBookingIds = folios.map((folio) => folio.bookingId);
     const activeBookings = activeBookingIds.length
-      ? await this.bookings.find({ where: { id: In(activeBookingIds), status: In(['PENDING', 'CONFIRMED', 'CHECKED_IN']) }, order: { checkIn: 'ASC' } })
+      ? await this.bookings.find({ where: { id: In(activeBookingIds), status: In(this.cloudBookingEnabled() ? ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED'] : ['PENDING', 'CONFIRMED', 'CHECKED_IN']) }, order: { checkIn: 'ASC' } })
       : [];
     const hotelIds = [...new Set([...hotelAccounts.map((account) => account.hotelId), ...activeBookings.map((booking) => booking.hotelId).filter((id): id is string => !!id)])];
     const roomIds = [...new Set(activeBookings.map((booking) => booking.roomId))];
@@ -235,6 +284,24 @@ export class LalaService {
     if (!room || !['available', 'reserved'].includes(room.status) || room.capacity < guestCount) {
       throw new BadRequestException('Room is not available for those dates');
     }
+    const cloud = this.cloudBookingEnabled();
+    const profile = await tx.getRepository(LalaHotelProfile).findOne({ where: { hotelId: hotel.id, ownerId: hotel.ownerId } });
+    if (profile?.hiddenFromLala) throw new NotFoundException('Hotel not found');
+    const mode = await this.bookingMode(tx, room, dateOnly(inDate), dateOnly(outDate));
+    if (mode === 'blocked') throw new ConflictException('These nights are reserved for the cloud booking service.');
+    if (cloud && mode === 'request' && profile?.policies?.allowCloudRequests !== true) {
+      throw new ConflictException('The hotel has no cloud availability for these dates.');
+    }
+    if (cloud && !pricing) {
+      const retry = await tx.getRepository(HotelBooking).createQueryBuilder('booking')
+        .innerJoin(LalaGuestFolio, 'folio', 'folio.bookingId = booking.id AND folio.passportId = :passportId', { passportId: passport.id })
+        .where('booking.roomId = :roomId AND booking.checkIn = :checkIn AND booking.checkOut = :checkOut', {
+          roomId: room.id, checkIn: dateOnly(inDate), checkOut: dateOnly(outDate),
+        })
+        .andWhere("booking.status IN ('PENDING','CONFIRMED')")
+        .andWhere('booking.guestCount = :guestCount', { guestCount }).getOne();
+      if (retry) return { booking: retry, room, nights, replayed: true };
+    }
     const conflicts = await tx.getRepository(HotelBooking).createQueryBuilder('b')
       .where('b.roomId = :roomId', { roomId: room.id })
       .andWhere("b.status IN ('PENDING','CONFIRMED','CHECKED_IN')")
@@ -263,7 +330,7 @@ export class LalaService {
       checkIn: inDate,
       checkOut: outDate,
       guestCount,
-      status: 'PENDING',
+      status: mode === 'instant' ? 'CONFIRMED' : 'PENDING',
       totalAmount,
       currency: pricing?.currency || room.currency,
     }));
@@ -277,7 +344,16 @@ export class LalaService {
       payments: 0,
       status: 'OPEN',
     }));
-    return { booking, room, nights };
+    if (cloud) {
+      const payload: CloudBookingPayload = {
+        roomId: room.id, guestName: passport.name, guestPhone: passport.phone,
+        checkIn: dateOnly(inDate), checkOut: dateOnly(outDate),
+        guestCount, totalAmount, currency: booking.currency, status: booking.status === 'CONFIRMED' ? 'CONFIRMED' : 'PENDING',
+      };
+      const outbox = tx.getRepository(CloudOutboxRecord);
+      await outbox.save(outbox.create({ ownerId: hotel.ownerId, kind: 'BOOKING', originId: booking.id, payload: JSON.stringify(payload) }));
+    }
+    return { booking, room, nights, replayed: false };
   }
 
   private async announceBooking(
@@ -307,7 +383,11 @@ export class LalaService {
     if (!hotel) throw new NotFoundException('Hotel not found');
     this.bookingDates(input.checkIn, input.checkOut);
     const result = await this.ds.transaction((tx) => this.createBookingRecord(tx, passport, hotel, input));
-    await this.announceBooking(passport, hotel, input, result.booking);
+    if (!result.replayed) {
+      await this.announceBooking(passport, hotel, input, result.booking).catch(() => {
+        this.logger.warn(`Notification failed for saved Lala booking ${result.booking.id}`);
+      });
+    }
     return { booking: result.booking, hotel: hotel.name, room: result.room.roomNumber, nights: result.nights };
   }
 

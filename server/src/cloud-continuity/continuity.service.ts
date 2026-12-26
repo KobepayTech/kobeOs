@@ -26,6 +26,7 @@ export interface CloudBookingPayload {
   /** Pay on arrival in this phase: no amount is captured online. */
   totalAmount?: number;
   currency?: string;
+  status?: 'PENDING' | 'CONFIRMED';
 }
 
 const asDate = (value: Date | string): Date => new Date(typeof value === 'string' ? `${value.slice(0, 10)}T00:00:00Z` : value);
@@ -67,7 +68,7 @@ export class ContinuityService {
       // and both succeeding.
       const locked = await tx.getRepository(HotelRoom)
         .findOne({ where: { id: input.roomId, ownerId }, lock: { mode: 'pessimistic_write' } });
-      if (!locked) throw new NotFoundException('Room not found.');
+      if (!locked || locked.hotelId !== input.hotelId) throw new NotFoundException('Room not found for this hotel.');
 
       const repo = tx.getRepository(CloudRoomAllotment);
       // Two allotments over the same nights would let the cloud sell the room
@@ -303,6 +304,25 @@ export class ContinuityService {
 
     try {
       return await this.ds.transaction(async (tx) => {
+        const locked = await tx.getRepository(HotelRoom).findOne({
+          where: { id: room.id, ownerId }, lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked) throw new NotFoundException('Room no longer exists.');
+        let status: HotelBooking['status'] = payload.status === 'PENDING' ? 'PENDING' : 'CONFIRMED';
+        if (status === 'PENDING') {
+          const from = asDate(payload.checkIn);
+          const to = asDate(payload.checkOut);
+          const held = await tx.getRepository(CloudRoomAllotment).find({ where: { ownerId, roomId: room.id } });
+          const overlapsAllotment = held.some(allotment => blocksLocalSale(allotment.status, allotment.acknowledgedAt)
+            && windowsOverlap(from, to, asDate(allotment.fromDate), asDate(allotment.toDate)));
+          const clash = await tx.getRepository(HotelBooking).createQueryBuilder('b')
+            .where('b.roomId = :roomId', { roomId: room.id })
+            .andWhere("b.status IN ('PENDING','CONFIRMED','CHECKED_IN')")
+            .andWhere('b.checkIn < :to AND b.checkOut > :from', { from, to }).getExists();
+          if (locked.status === 'maintenance' || locked.capacity < (payload.guestCount ?? 1) || overlapsAllotment || clash) {
+            status = 'CANCELLED';
+          }
+        }
         const guestRepo = tx.getRepository(HotelGuest);
         const guest = await guestRepo.save(guestRepo.create({
           ownerId,
@@ -321,7 +341,7 @@ export class ContinuityService {
           checkOut: asDate(payload.checkOut),
           guestCount: payload.guestCount ?? 1,
           // Pay on arrival: the reservation is confirmed, the money is not.
-          status: 'CONFIRMED',
+          status,
           totalAmount: payload.totalAmount ?? 0,
           currency: payload.currency ?? room.currency ?? 'TZS',
           cloudOriginId: originId,

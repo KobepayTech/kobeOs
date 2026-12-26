@@ -59,6 +59,7 @@ jobs:
         if: ${{ steps.cloudflare.outputs.ready == 'true' }}
         env:
           VITE_API_BASE: https://api.kobeapptz.com/api
+          VITE_LALA_API_BASE: ${{ vars.LALA_CLOUD_API_BASE }}
           VITE_TENANT_BASE_DOMAIN: kobeapptz.com
         run: |
           set -euo pipefail
