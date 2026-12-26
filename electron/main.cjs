@@ -1,4 +1,9 @@
 const { app, BrowserWindow, ipcMain, net, dialog, shell } = require('electron');
+// The renderer, embedded database and local API share one runtime per profile.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+  return;
+}
 const path = require('path');
 const fs = require('fs');
 const { editionEnvironment } = require('./ai-edition.cjs');
@@ -19,6 +24,14 @@ let mainWindow;
 let splashWindow = null;
 let backendProcess = null;
 let embeddedPg = null;
+
+app.on('second-instance', () => {
+  const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : splashWindow;
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
 
 // ── Splash window ─────────────────────────────────────────────────────────────
 
