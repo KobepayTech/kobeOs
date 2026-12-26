@@ -24,13 +24,13 @@ export default function PropertyApp() {
 
   return (
     <div data-surface="light" data-theme="light" className="flex h-full min-h-0 flex-col bg-slate-100">
-      <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
         <div className="grid h-9 w-9 place-items-center rounded-xl bg-blue-50 text-blue-600">
           <Building2 className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-extrabold text-slate-900">Property portfolio</div>
-          <div className="text-[11px] text-slate-500">Buildings, corridors, rooms, tenants, rent, and payment tokens</div>
+          <div className="text-sm font-extrabold text-slate-900">Property Manager</div>
+          <div className="text-[11px] text-slate-500">Owner workspace</div>
         </div>
         <button type="button" aria-pressed={mode === 'listings'} onClick={() => setMode(mode === 'listings' ? 'portfolio' : 'listings')} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800">
           {mode === 'listings' ? 'Back to portfolio' : 'Online listings'}
@@ -39,13 +39,13 @@ export default function PropertyApp() {
           onClick={() => launchApp('property-payments')}
           className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
         >
-          <Receipt className="h-3.5 w-3.5" /> Collections
+          <Receipt aria-hidden="true" className="h-3.5 w-3.5" /> Cashier desk
         </button>
         <button
           onClick={() => setMode('onboard')}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-extrabold text-white shadow-sm hover:bg-blue-500"
+          className="property-primary"
         >
-          <Plus className="h-3.5 w-3.5" /> Add property + rooms
+          <Plus className="h-3.5 w-3.5" /> Set up property
         </button>
       </div>
       {created && (
@@ -57,7 +57,7 @@ export default function PropertyApp() {
         </button>
       )}
       <div className="min-h-0 flex-1">
-        {mode === 'listings' ? <PropertyListings /> : <PropEasy />}
+        {mode === 'listings' ? <PropertyListings /> : <PropEasy onSetup={() => setMode('onboard')} />}
       </div>
     </div>
   );

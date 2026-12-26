@@ -126,11 +126,32 @@ input, textarea, select {
   border: 1px solid var(--border-secondary);
   border-radius: var(--radius-md);
   color: var(--text-primary);
-  padding: 10px 12px;
   font-size: 14px;
   outline: none;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
   width: 100%;
+}
+
+input, textarea {
+  padding: 10px 12px;
+}
+
+/* Selects center their option text natively. Input-style block padding used to
+   take 20px out of compact fixed-height filters and clip the selected label.
+   Keep list boxes separate and let more specific app styles set their size. */
+:where(select:not([multiple]):not([size]), select:not([multiple])[size="1"]) {
+  padding: 0 12px;
+  min-height: max(1.75rem, 1lh + 2px);
+  max-width: 100%;
+}
+
+:where(select[multiple], select[size]:not([size="1"])) {
+  padding: 6px 12px;
+}
+
+select:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 input::placeholder,
