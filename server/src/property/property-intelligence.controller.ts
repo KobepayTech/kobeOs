@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Headers, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -16,6 +16,10 @@ class QueryDto extends ScopeDto { @IsString() @MinLength(1) @MaxLength(2000) que
 class DocumentDto { @IsUUID() documentId!: string; @IsString() @MinLength(20) @MaxLength(50000) text!: string; }
 class PeriodDto { @IsString() @MaxLength(7) period!: string; }
 class ApprovedDto { @IsBoolean() approved!: boolean; }
+class ReviewedReminderDto {
+  @IsBoolean() approved!: boolean;
+  @Matches(/^[a-f0-9]{64}$/) fingerprint!: string;
+}
 class TenantRequestDto { @IsString() @MinLength(1) @MaxLength(150) title!: string; @IsString() @MinLength(1) @MaxLength(2000) description!: string; @IsUUID() requestKey!: string; }
 class EnquiryDto { @IsString() @MinLength(1) @MaxLength(100) name!: string; @IsString() @MinLength(6) @MaxLength(30) phone!: string; }
 @UseGuards(JwtAuthGuard)
@@ -29,6 +33,15 @@ export class PropertyIntelligenceController {
   @Post('reports') report(@CurrentUser('id') uid: string, @Body() dto: ScopeDto) { return this.svc.report(uid, dto.propertyId, dto.period); }
   @Post('documents/analyze') analyze(@CurrentUser('id') uid: string, @Body() dto: DocumentDto) { return this.svc.analyzeDocument(uid, dto.documentId, dto.text); }
   @Post('reminders') reminders(@CurrentUser('id') uid: string, @Body() dto: ApprovedDto) { return this.svc.reminders(uid, dto.approved); }
+  @Get('reminders/:chargeId/preview')
+  previewReminder(@CurrentUser('id') uid: string, @Param('chargeId', ParseUUIDPipe) chargeId: string) {
+    return this.svc.reminderPreview(uid, chargeId);
+  }
+  @Post('reminders/:chargeId/send')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  sendReminder(@CurrentUser('id') uid: string, @Param('chargeId', ParseUUIDPipe) chargeId: string, @Body() dto: ReviewedReminderDto) {
+    return this.svc.sendReviewedReminder(uid, chargeId, dto.fingerprint, dto.approved);
+  }
   @Post('tenants/:id/access') invite(@CurrentUser('id') uid: string, @Param('id') id: string) { return this.svc.invite(uid, id); }
   @Delete('tenants/:id/access') revoke(@CurrentUser('id') uid: string, @Param('id') id: string) { return this.svc.revoke(uid, id); }
 }
