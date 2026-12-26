@@ -70,6 +70,13 @@ export class PropertyPaymentOrder extends OwnedEntity {
   @Column('uuid', { nullable: true })
   chargeId?: string | null;
 
+  // A payment or reversal after the slip was prepared invalidates that code.
+  @Column({ type: 'decimal', precision: 18, scale: 4, nullable: true })
+  chargePaidAtIssue?: string | number | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  chargeUpdatedAtIssue?: Date | null;
+
   @Column({ default: '' })
   invoiceReference!: string;
 

@@ -31,6 +31,7 @@ import {
   RedeemLegacyPropertyTokenDto,
   RedeemPropertyPaymentOrderDto,
 } from './dto/property-payment-order.dto';
+import { currentRentOrder, isStaleRentOrder, prepareRentOrder, remaining as unpaidBalance } from './property-rent-order-state';
 import { PosysService } from './posys.service';
 import { PropertyScannerPairing } from './property-scanner.entity';
 import { InboundPayment, SmsDevice } from '../mobile-money/mobile-money.entity';
@@ -272,6 +273,43 @@ export class PropertyPaymentOrderService {
     };
   }
 
+  async prepareForCharge(ownerId: string, chargeId: string) {
+    return this.dataSource.transaction(async tx => {
+      const charge = await tx.getRepository(RentCharge).findOne({
+        where: { id: chargeId, ownerId }, lock: { mode: 'pessimistic_write' },
+      });
+      if (!charge) throw new NotFoundException('Rent charge not found');
+      const unit = await tx.getRepository(PropertyUnit).findOneBy({ id: charge.unitId, ownerId });
+      if (!unit) throw new NotFoundException('Unit not found');
+      const draft = await prepareRentOrder(tx, charge, unit.currency);
+      if (!draft) throw new BadRequestException('This invoice has no collection balance');
+      return draft;
+    });
+  }
+
+  async confirmPrinted(ownerId: string, id: string) {
+    return this.dataSource.transaction(async tx => {
+      const repo = tx.getRepository(PropertyPaymentOrder);
+      const order = await repo.findOne({ where: { id, ownerId }, lock: { mode: 'pessimistic_write' } });
+      if (!order) throw new NotFoundException('Payment order not found');
+      if (!['CREATED', 'ACTIVE'].includes(order.status) || order.expiresAt.getTime() < Date.now()) {
+        throw new BadRequestException('This code can no longer be activated');
+      }
+      if (order.chargeId) {
+        const charge = await tx.getRepository(RentCharge).findOne({
+          where: { ownerId, id: order.chargeId }, lock: { mode: 'pessimistic_write' },
+        });
+        if (!charge || charge.status === 'waived' || isStaleRentOrder(order, charge) ||
+          Number(order.expectedAmount) > unpaidBalance(charge)) {
+          throw new BadRequestException('The invoice changed. Prepare a new slip for the current balance.');
+        }
+      }
+      if (order.status === 'ACTIVE') return order;
+      order.status = 'ACTIVE';
+      return repo.save(order);
+    });
+  }
+
   async createOrder(ownerId: string, dto: CreatePropertyPaymentOrderDto) {
     const [tenant, unit, assignedPartner] = await Promise.all([
       this.tenants.findOne({ where: { ownerId, id: dto.tenantId } }),
@@ -285,57 +323,58 @@ export class PropertyPaymentOrderService {
     if (tenant.unitId && tenant.unitId !== unit.id) throw new BadRequestException('Tenant is not assigned to this unit');
     if (dto.assignedPartnerId && !assignedPartner) throw new NotFoundException('Collection partner not found');
 
-    let charge: RentCharge | null = null;
-    let maximum = Number(dto.expectedAmount);
-    if (dto.chargeId) {
-      charge = await this.charges.findOne({ where: { ownerId, id: dto.chargeId } });
-      if (!charge) throw new NotFoundException('Rent charge not found');
-      if (charge.tenantId !== tenant.id || charge.unitId !== unit.id) {
-        throw new BadRequestException('Charge does not belong to this tenant and unit');
+    return this.dataSource.transaction(async tx => {
+      const orders = tx.getRepository(PropertyPaymentOrder);
+      let charge: RentCharge | null = null;
+      let maximum = Number(dto.expectedAmount);
+      if (dto.chargeId) {
+        charge = await tx.getRepository(RentCharge).findOne({
+          where: { ownerId, id: dto.chargeId }, lock: { mode: 'pessimistic_write' },
+        });
+        if (!charge) throw new NotFoundException('Rent charge not found');
+        if (charge.tenantId !== tenant.id || charge.unitId !== unit.id) {
+          throw new BadRequestException('Charge does not belong to this tenant and unit');
+        }
+        if (dto.currency && dto.currency !== unit.currency) {
+          throw new BadRequestException('Payment order currency must match the invoice unit currency');
+        }
+        if (charge.status === 'paid' || charge.status === 'waived') {
+          throw new BadRequestException('This rent charge is not unpaid');
+        }
+        maximum = Math.max(0, Number(charge.amount) - Number(charge.amountPaid));
+        if (Number(dto.expectedAmount) > maximum) {
+          throw new BadRequestException(`Expected amount exceeds the unpaid charge balance of ${maximum}`);
+        }
+        const duplicate = await currentRentOrder(tx, charge);
+        if (duplicate) throw new ConflictException(`Active payment order ${duplicate.code} already exists for this charge`);
       }
-      if (charge.status === 'paid' || charge.status === 'waived') {
-        throw new BadRequestException('This rent charge is not unpaid');
-      }
-      maximum = Math.max(0, Number(charge.amount) - Number(charge.amountPaid));
-      if (Number(dto.expectedAmount) > maximum) {
-        throw new BadRequestException(`Expected amount exceeds the unpaid charge balance of ${maximum}`);
-      }
-      const duplicate = await this.orders.findOne({
-        where: { ownerId, chargeId: charge.id, status: In(['ACTIVE', 'PARTIALLY_PAID']) },
-      });
-      if (duplicate) throw new ConflictException(`Active payment order ${duplicate.code} already exists for this charge`);
-    }
 
-    const expiresAt = new Date(dto.expiresAt);
-    if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= new Date()) {
-      throw new BadRequestException('Expiry must be in the future');
-    }
-
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      try {
-        return await this.orders.save(this.orders.create({
-          ownerId,
-          code: `RNT${code(10)}`,
-          publicToken: randomBytes(24).toString('hex'),
-          tenantId: tenant.id,
-          unitId: unit.id,
-          chargeId: charge?.id ?? null,
-          invoiceReference: dto.invoiceReference?.trim() || charge?.period || `RENT-${Date.now()}`,
-          expectedAmount: Number(dto.expectedAmount),
-          paidAmount: 0,
-          currency: dto.currency || 'TZS',
-          allowedVariance: Math.min(Number(dto.allowedVariance || 0), maximum),
-          partialAllowed: Boolean(dto.partialAllowed),
-          allowedChannels: [...new Set(dto.allowedChannels)],
-          assignedPartnerId: assignedPartner?.id ?? null,
-          status: 'ACTIVE',
-          expiresAt,
-        }));
-      } catch (error) {
-        if (attempt === 7) throw error;
+      const expiresAt = new Date(dto.expiresAt);
+      if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= new Date()) {
+        throw new BadRequestException('Expiry must be in the future');
       }
-    }
-    throw new BadRequestException('Could not generate a unique payment order');
+
+      return orders.save(orders.create({
+            ownerId,
+            code: `RNT${code(10)}`,
+            publicToken: randomBytes(24).toString('hex'),
+            tenantId: tenant.id,
+            unitId: unit.id,
+            chargeId: charge?.id ?? null,
+            chargePaidAtIssue: charge ? Number(charge.amountPaid) : null,
+            chargeUpdatedAtIssue: charge?.updatedAt ?? null,
+            invoiceReference: dto.invoiceReference?.trim() || charge?.period || `RENT-${Date.now()}`,
+            expectedAmount: Number(dto.expectedAmount),
+            paidAmount: 0,
+            currency: charge ? unit.currency : dto.currency || 'TZS',
+            allowedVariance: Math.min(Number(dto.allowedVariance || 0), maximum),
+            partialAllowed: Boolean(dto.partialAllowed),
+            allowedChannels: [...new Set(dto.allowedChannels)],
+            assignedPartnerId: assignedPartner?.id ?? null,
+            status: 'CREATED',
+            expiresAt,
+      }));
+    });
   }
 
   async listOrders(ownerId: string, status?: PropertyPaymentOrder['status']) {
@@ -347,16 +386,20 @@ export class PropertyPaymentOrderService {
     const tenantIds = [...new Set(rows.map((row) => row.tenantId))];
     const unitIds = [...new Set(rows.map((row) => row.unitId))];
     const partnerIds = [...new Set(rows.map((row) => row.assignedPartnerId).filter(Boolean) as string[])];
-    const [tenants, units, partners] = await Promise.all([
+    const chargeIds = [...new Set(rows.map((row) => row.chargeId).filter(Boolean) as string[])];
+    const [tenants, units, partners, charges] = await Promise.all([
       tenantIds.length ? this.tenants.createQueryBuilder('tenant').where('tenant.id IN (:...ids)', { ids: tenantIds }).getMany() : ([] as Tenant[]),
       unitIds.length ? this.units.createQueryBuilder('unit').where('unit.id IN (:...ids)', { ids: unitIds }).getMany() : ([] as PropertyUnit[]),
       partnerIds.length ? this.partners.createQueryBuilder('partner').where('partner.id IN (:...ids)', { ids: partnerIds }).getMany() : ([] as PropertyCollectionPartner[]),
+      chargeIds.length ? this.charges.findBy({ ownerId, id: In(chargeIds) }) : [],
     ]);
+    const chargeMap = new Map(charges.map(row => [row.id, row]));
     const tenantMap = new Map(tenants.map((row) => [row.id, row]));
     const unitMap = new Map(units.map((row) => [row.id, row]));
     const partnerMap = new Map(partners.map((row) => [row.id, row]));
     return rows.map((row) => ({
       ...row,
+      status: this.visibleStatus(row, row.chargeId ? chargeMap.get(row.chargeId) : undefined),
       remainingAmount: Math.max(0, Number(row.expectedAmount) - Number(row.paidAmount)),
       tenantName: tenantMap.get(row.tenantId)?.name || 'Tenant',
       unitNumber: unitMap.get(row.unitId)?.unitNumber || '',
@@ -383,6 +426,15 @@ export class PropertyPaymentOrderService {
       if (order.status !== 'PARTIALLY_PAID' || Number(order.paidAmount) >= Number(order.expectedAmount)) {
         throw new BadRequestException('This order is not waiting for a new balance code');
       }
+      if (order.chargeId) {
+        const charge = await manager.getRepository(RentCharge).findOne({
+          where: { ownerId, id: order.chargeId }, lock: { mode: 'pessimistic_write' },
+        });
+        if (!charge) throw new NotFoundException('Rent charge not found');
+        const successor = await prepareRentOrder(manager, charge, order.currency, order);
+        if (!successor) throw new BadRequestException('This invoice has no collection balance');
+        return successor;
+      }
       const remaining = Number((Number(order.expectedAmount) - Number(order.paidAmount)).toFixed(4));
       const successor = await repo.save(repo.create({
         ownerId, code: `RNT${code(10)}`, publicToken: randomBytes(24).toString('hex'),
@@ -390,7 +442,7 @@ export class PropertyPaymentOrderService {
         invoiceReference: order.invoiceReference, expectedAmount: remaining, paidAmount: 0,
         currency: order.currency, allowedVariance: 0, partialAllowed: order.partialAllowed,
         allowedChannels: order.allowedChannels, assignedPartnerId: order.assignedPartnerId,
-        status: 'ACTIVE', expiresAt: new Date(Date.now() + 7 * 86_400_000),
+        status: 'CREATED', expiresAt: new Date(Date.now() + 7 * 86_400_000),
       }));
       order.status = 'CANCELLED';
       order.cancelledAt = new Date();
@@ -398,6 +450,15 @@ export class PropertyPaymentOrderService {
       await repo.save(order);
       return successor;
     });
+  }
+
+  private visibleStatus(order: PropertyPaymentOrder, charge?: RentCharge | null) {
+    if (!['CREATED', 'ACTIVE', 'PARTIALLY_PAID'].includes(order.status)) return order.status;
+    if (order.expiresAt.getTime() < Date.now()) return 'EXPIRED';
+    if (order.chargeId && (!charge || charge.status === 'paid' || charge.status === 'waived' ||
+        (order.status !== 'PARTIALLY_PAID' && (isStaleRentOrder(order, charge) ||
+          Number(order.expectedAmount) > unpaidBalance(charge))))) return 'CANCELLED';
+    return order.status;
   }
 
   async lookupForPartner(sessionToken: string, codeOrToken: string) {
@@ -414,14 +475,12 @@ export class PropertyPaymentOrderService {
     if (order.assignedPartnerId && order.assignedPartnerId !== partner.id) {
       throw new UnauthorizedException('This payment order is assigned to another collection partner');
     }
-    const now = Date.now();
-    const derivedStatus = (order.status === 'ACTIVE' || order.status === 'PARTIALLY_PAID') && order.expiresAt.getTime() < now
-      ? 'EXPIRED'
-      : order.status;
-    const [tenant, unit] = await Promise.all([
+    const [tenant, unit, invoice] = await Promise.all([
       this.tenants.findOne({ where: { ownerId: order.ownerId, id: order.tenantId } }),
       this.units.findOne({ where: { ownerId: order.ownerId, id: order.unitId } }),
+      order.chargeId ? this.charges.findOneBy({ ownerId: order.ownerId, id: order.chargeId }) : Promise.resolve(null),
     ]);
+    const derivedStatus = this.visibleStatus(order, invoice);
     const property = unit?.propertyId
       ? await this.properties.findOne({ where: { ownerId: order.ownerId, id: unit.propertyId } })
       : null;
@@ -478,7 +537,8 @@ export class PropertyPaymentOrderService {
         where: { ownerId: order.ownerId, idempotencyKey: dto.idempotencyKey },
       });
       if (existing) {
-        if (existing.orderId !== order.id || existing.partnerId !== partner.id) {
+        if (existing.orderId !== order.id || existing.partnerId !== partner.id ||
+            Number(existing.amount) !== amount || existing.channel !== dto.channel) {
           throw new ConflictException('Idempotency key already used for another payment');
         }
         return this.receiptFor(manager, existing, order, partner);
@@ -494,6 +554,12 @@ export class PropertyPaymentOrderService {
       }
       if (order.status !== 'ACTIVE') {
         throw new BadRequestException(`Payment order is ${order.status.toLowerCase()}`);
+      }
+      const charge = order.chargeId ? await manager.getRepository(RentCharge).findOne({
+        where: { ownerId: order.ownerId, id: order.chargeId }, lock: { mode: 'pessimistic_write' },
+      }) : null;
+      if (order.chargeId && this.visibleStatus(order, charge) !== 'ACTIVE') {
+        throw new BadRequestException('This code is no longer valid. Ask the property team for the current balance code.');
       }
       if (!order.allowedChannels.includes(dto.channel)) {
         throw new BadRequestException(`${dto.channel} is not allowed for this payment order`);
@@ -558,20 +624,15 @@ export class PropertyPaymentOrderService {
         await inboundRepo.save(inbound);
       }
 
-      let charge: RentCharge | null = null;
-      if (order.chargeId) {
-        charge = await manager.getRepository(RentCharge).createQueryBuilder('charge')
-          .setLock('pessimistic_write')
-          .where('charge.ownerId = :ownerId AND charge.id = :id', { ownerId: order.ownerId, id: order.chargeId })
-          .getOne();
-        if (!charge) throw new NotFoundException('Linked rent charge not found');
+      if (charge) {
         const chargePaid = Number(charge.amountPaid) + amount;
-        if (charge.status === 'waived' || chargePaid > Number(charge.amount)) {
+        if (chargePaid > Number(charge.amount)) {
           throw new ConflictException('The linked rent charge no longer has enough outstanding balance');
         }
         charge.amountPaid = chargePaid;
         charge.status = Number(charge.amountPaid) >= Number(charge.amount) ? 'paid' : 'partial';
         await manager.getRepository(RentCharge).save(charge);
+        if (unpaidBalance(charge) > 0) await prepareRentOrder(manager, charge, order.currency, order);
       }
 
       await manager.getRepository(RentPayment).save(manager.getRepository(RentPayment).create({
