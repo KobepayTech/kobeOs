@@ -111,6 +111,19 @@ export class ErpService {
       this.printRepo.find({ where: { ownerId: uid } }),
     ]);
 
+    const completedOrders = orders.filter(o => o.status === 'COMPLETED');
+    const revenueByCurrency = (rows: PosOrder[]) => {
+      const totals = new Map<string, number>();
+      for (const order of rows) {
+        const currency = (order.currency ?? '').trim().toUpperCase();
+        const total = Number(order.total);
+        if (!/^[A-Z]{3}$/.test(currency) || !Number.isFinite(total)) return null;
+        totals.set(currency, (totals.get(currency) ?? 0) + total);
+      }
+      return Array.from(totals, ([currency, revenue]) => ({ currency, revenue }))
+        .sort((a, b) => a.currency.localeCompare(b.currency));
+    };
+
     const now = new Date();
     const monthly = Array.from({ length: 6 }, (_, i) => {
       const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
@@ -119,10 +132,12 @@ export class ErpService {
         new Date(date).getFullYear() === d.getFullYear() &&
         new Date(date).getMonth() === d.getMonth();
 
-      const monthOrders = orders.filter(o => o.status === 'COMPLETED' && inMonth(o.createdAt));
+      const monthOrders = completedOrders.filter(o => inMonth(o.createdAt));
       const monthTxs    = txs.filter(t => t.type === 'CREDIT' && t.status === 'COMPLETED' && inMonth(t.createdAt));
       return {
         month:         label,
+        period:        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
+        revenueByCurrency: revenueByCurrency(monthOrders),
         revenue:       monthOrders.reduce((s, o) => s + Number(o.total), 0),
         transactions:  monthTxs.length,
         orders:        monthOrders.length,
@@ -136,6 +151,7 @@ export class ErpService {
       summary: {
         totalRevenue,
         printRevenue,
+        revenueByCurrency: revenueByCurrency(completedOrders),
         totalOrders:  orders.length,
         completedOrders: orders.filter(o => o.status === 'COMPLETED').length,
       },
