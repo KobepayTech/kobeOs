@@ -1,0 +1,28 @@
+.kobe-companion { width:100%;height:100%;display:block;overflow:visible; }
+.kobe-body,.kobe-eyes,.kobe-mouth,.kobe-work-ring {transform-box:fill-box;transform-origin:center}
+.kobe-eyes {filter:drop-shadow(0 0 2px #188fff)}
+.kobe-rim {filter:drop-shadow(0 0 1.6px #7571ff);transition:opacity .35s,stroke .35s}
+.kobe-companion[data-expression=offline] {opacity:.65;filter:saturate(.55)}
+@media(prefers-reduced-motion:no-preference){
+.kobe-body {animation:kobe-breathe 4.2s ease-in-out infinite}
+[data-expression=happy] .kobe-body,[data-expression=celebrating] .kobe-body,[data-expression=laughing] .kobe-body {animation:kobe-bounce 1.8s ease-in-out infinite}
+[data-expression=excited] .kobe-rim {animation:kobe-hue 2.5s linear infinite}
+[data-expression=thinking] .kobe-eyes {animation:kobe-look 2.2s ease-in-out infinite alternate}
+[data-expression=thinking] .kobe-rim {animation:kobe-glow 1.8s ease-in-out infinite}
+[data-expression=speaking] .kobe-mouth {animation:kobe-talk .42s ease-in-out infinite alternate}
+[data-expression=sleepy][data-period=morning] .kobe-body {animation:kobe-stretch 5s ease-in-out infinite}
+[data-expression=sleepy][data-period=morning] .kobe-mouth {animation:kobe-talk 3s ease-in-out infinite alternate}
+[data-weather=cold] .kobe-body,[data-weather=storm] .kobe-body {animation:kobe-shiver 4s infinite}
+.kobe-work-ring {transform-origin:50px 51px;transform-box:view-box;animation:kobe-turn 2s linear infinite}
+.kobe-drops,.kobe-confetti {animation:kobe-fall 1.5s ease-in infinite}
+}
+@keyframes kobe-glow{50%{opacity:.55}}
+@keyframes kobe-hue{50%{filter:hue-rotate(100deg) drop-shadow(0 0 3px cyan)}}
+@keyframes kobe-look{to{transform:translate(2px,-3px)}}
+@keyframes kobe-breathe{50%{transform:scale(.97,1.015)}}
+@keyframes kobe-stretch{50%{transform:scale(.94,1.05) rotate(-3deg)}}
+@keyframes kobe-bounce{50%{transform:translateY(-2px)}}
+@keyframes kobe-talk{from{transform:scaleY(.45)}to{transform:scaleY(1.2)}}
+@keyframes kobe-turn{to{transform:rotate(360deg)}}
+@keyframes kobe-shiver{82%,90%{transform:translateX(-1px)}86%,94%{transform:translateX(1px)}}
+@keyframes kobe-fall{to{transform:translateY(6px);opacity:.15}}

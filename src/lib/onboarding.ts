@@ -53,9 +53,14 @@ export const STEP_COPY: Record<Exclude<OnboardingStep, 'COMPLETED'>, {
  * cursor the client advances. A failure is never fatal: KobeOS runs offline,
  * and a checklist must not be able to block someone from using their shop.
  */
-export async function fetchOnboarding(): Promise<OnboardingState | null> {
+export async function fetchOnboarding(signal?: AbortSignal): Promise<OnboardingState | null> {
   try {
-    return await api<OnboardingState>('/onboarding');
+    const value = await api<OnboardingState>('/onboarding', signal ? { signal, offlineFallback: false } : {});
+    if (!value || typeof value.completed !== 'boolean' || !Array.isArray(value.steps)
+      || !Number.isFinite(value.completedCount) || !Number.isFinite(value.totalCount)
+      || value.steps.some((row) => !row || !Object.hasOwn(STEP_COPY, row.step)
+        || typeof row.done !== 'boolean' || typeof row.skipped !== 'boolean')) return null;
+    return value;
   } catch {
     return null;
   }

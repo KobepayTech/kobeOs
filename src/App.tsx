@@ -1,7 +1,9 @@
+import { useKobeCopy, useKobeLanguage } from '@/lib/kobe-language';
+import { LanguageChoices } from '@/components/LanguageChoices';
 import GuidedBusinessSetup from '@/components/GuidedBusinessSetup';
 import { useSystemMode } from '@/hooks/useSystemMode';
 import { useEffect, useState } from 'react';
-import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 
 /* Real OS shell — delegates to the full Desktop environment */
 import { Desktop } from '@/os/Desktop';
@@ -80,47 +82,86 @@ const Router = isElectronShell()
  *     (src/os/Desktop.tsx) which uses appRegistry and the proper
  *     WindowManager / Taskbar.
  */
+const setupCompleteKey = (userId: string) => `kobeos_store_onboarding_complete:${userId}`;
+const setupDeferredKey = (userId: string) => `kobeos_store_onboarding_deferred:${userId}`;
+
+function hasEnteredWorkspace(userId: string): boolean {
+  try {
+    return localStorage.getItem(setupCompleteKey(userId)) === 'true'
+      || localStorage.getItem(setupDeferredKey(userId)) === 'true';
+  } catch { return false; }
+}
+
+function FirstRunRoutes({ liveUsb, checking, accountName, onEnter }: {
+  liveUsb: boolean;
+  checking: boolean;
+  accountName?: string;
+  onEnter: (finished: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const t = useKobeCopy();
+  const enter = (finished: boolean) => {
+    onEnter(finished);
+    navigate('/', { replace: true });
+  };
+  return <Routes>
+    {liveUsb && <Route path="/installer" element={<KobeOSInstaller />} />}
+    <Route path="/setup" element={
+      checking ? <main className="grid min-h-[100dvh] place-items-center bg-[#071321] px-5 text-white">
+        <section className="text-center">
+          <h1 className="text-xl font-semibold">{t('Preparing your workspace', 'Tunaandaa eneo lako la kazi')}</h1>
+          <p role="status" className="my-3 text-sm text-slate-300">{t('Checking whether you already finished setup.', 'Tunakagua ikiwa tayari umekamilisha maandalizi.')}</p>
+          <button type="button" className="rounded-xl border px-4 py-2" onClick={() => enter(false)}>{t('Open desktop now', 'Fungua eneo kazi sasa')}</button>
+          <div className="mt-4"><LanguageChoices compact /></div>
+        </section>
+      </main> : <GuidedBusinessSetup firstRun accountName={accountName} onComplete={() => enter(true)}
+        onDefer={() => enter(false)} onChooseApps={() => navigate('/store')} />
+    } />
+    <Route path="/store" element={<AppStore onboarding onComplete={() => enter(false)}
+      onBackToSetup={() => navigate('/setup')} />} />
+    <Route path="*" element={<Navigate to="/setup" replace />} />
+  </Routes>;
+}
+
 export default function App() {
   const systemMode = useSystemMode();
-  const [setupDeferred, setSetupDeferred] = useState(false);
+  const language = useKobeLanguage();
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
   const [user, setUser] = useState<AuthUser | null>(initialAccount);
-  const [storeSetupComplete, setStoreSetupComplete] = useState(() =>
-    (() => {
-      const stored = getStoredAuthUser();
-      return !!stored &&
-        localStorage.getItem(`kobeos_store_onboarding_complete:${stored.id}`) === 'true';
-    })()
-  );
+  const [storeSetupComplete, setStoreSetupComplete] = useState(() => {
+    const user = getStoredAuthUser();
+    return !!user && hasEnteredWorkspace(user.id);
+  });
+  const [setupCheckedFor, setSetupCheckedFor] = useState<string | null>(null);
 
-  /**
-   * The first-run gate below is a localStorage flag, so a returning user on a
-   * new device — or after clearing site data — was sent back through setup
-   * even though their account was long since configured. The server derives
-   * the real answer from their records, so trust it when it is reachable.
-   */
+  // a returning account can be set up on another device; let the server
+  // answer before we offer to create a workspace. The escape hatch is always
+  // available, even when this account's API cannot be reached.
   useEffect(() => {
-    if (!user || storeSetupComplete) return;
-    let cancelled = false;
-    void fetchOnboarding().then((state) => {
-      if (cancelled || !state?.completed) return;
-      try {
-        localStorage.setItem(`kobeos_store_onboarding_complete:${user.id}`, 'true');
-      } catch { /* storage may be unavailable */ }
-      setStoreSetupComplete(true);
+    if (!user || storeSetupComplete || setupCheckedFor === user.id) return;
+    const abort = new AbortController();
+    const completeCheck = () => setSetupCheckedFor(user.id);
+    const timeout = window.setTimeout(() => { abort.abort(); completeCheck(); }, 4000);
+    void fetchOnboarding(abort.signal).then((state) => {
+      if (abort.signal.aborted) return;
+      window.clearTimeout(timeout);
+      if (state?.completed) {
+        try { localStorage.setItem(setupCompleteKey(user.id), 'true'); }
+        catch { /* storage may be unavailable */ }
+        setStoreSetupComplete(true);
+      }
+      completeCheck();
     });
-    return () => { cancelled = true; };
-  }, [user, storeSetupComplete]);
+    return () => { window.clearTimeout(timeout); abort.abort(); };
+  }, [user, storeSetupComplete, setupCheckedFor]);
 
-  const handleLogin = (account: AuthUser, _created: boolean) => {
+  const handleLogin = (account: AuthUser, created: boolean) => {
     useOSStore.getState().setAppEntitlements([]);
-    try {
-      localStorage.setItem(ENTITLEMENT_OWNER_KEY, account.id);
-    } catch { /* storage may be unavailable */ }
-    setSetupDeferred(false);
+    try { localStorage.setItem(ENTITLEMENT_OWNER_KEY, account.id); }
+    catch { /* storage may be unavailable */ }
+    setSetupCheckedFor(created ? account.id : null);
     setUser(account);
-    setStoreSetupComplete(
-      localStorage.getItem(`kobeos_store_onboarding_complete:${account.id}`) === 'true',
-    );
+    setStoreSetupComplete(hasEnteredWorkspace(account.id));
   };
 
   /* ---- Public routes (no desktop-OS auth required) ----
@@ -156,29 +197,16 @@ export default function App() {
     );
   }
 
-  /* Prepare the business workspace before opening the desktop on first sign-in. */
   if (!storeSetupComplete) {
-    const finishSetup = () => {
-      localStorage.setItem(`kobeos_store_onboarding_complete:${user.id}`, 'true');
-      setStoreSetupComplete(true);
-      if (isElectronShell()) window.location.hash = '#/';
-      else window.location.assign('/');
-    };
-    return (
-      <Router>
-        {systemMode === 'live-usb' && <LiveModeBanner />}
-        <Routes>
-          {systemMode === 'live-usb' && <Route path="/installer" element={<KobeOSInstaller />} />}
-          <Route path="/setup" element={setupDeferred
-            ? <Navigate to="/store" replace />
-            : <GuidedBusinessSetup firstRun onComplete={finishSetup} onDefer={() => setSetupDeferred(true)} />} />
-          <Route path="/store" element={setupDeferred
-            ? <AppStore onboarding onComplete={finishSetup} />
-            : <Navigate to="/setup" replace />} />
-          <Route path="*" element={<Navigate to={setupDeferred ? '/store' : '/setup'} replace />} />
-        </Routes>
-      </Router>
-    );
+    const liveUsb = systemMode === 'live-usb';
+    return <Router>
+      {liveUsb && <LiveModeBanner />}
+      <FirstRunRoutes liveUsb={liveUsb} checking={setupCheckedFor !== user.id} accountName={user.displayName} onEnter={(finished) => {
+        try { localStorage.setItem(finished ? setupCompleteKey(user.id) : setupDeferredKey(user.id), 'true'); }
+        catch { /* storage may be unavailable */ }
+        setStoreSetupComplete(true);
+      }} />
+    </Router>;
   }
 
   /* ---- Authenticated shell ---- */
