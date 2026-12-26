@@ -21,7 +21,7 @@ export function sha256(input: string): string {
 function normalizePhone(input: string): string {
   const phone = input.trim().replace(/[\s().-]/g, '');
   if (!/^\+?\d{7,15}$/.test(phone)) {
-    throw new BadRequestException('Enter a valid phone number with 7–15 digits');
+    throw new BadRequestException('Enter a valid phone number with 7-15 digits');
   }
   return phone;
 }
@@ -110,7 +110,7 @@ export class AuthService {
   createOAuthState(provider: OAuthProvider, cargoReturn?: string): string {
     const payload: OAuthState = {
       provider,
-      cargoReturn: provider === 'google' ? this.cargoReturnPath(cargoReturn) : undefined,
+      cargoReturn: cargoReturn && /^\/pay\/[a-f0-9]{32}$/.test(cargoReturn) ? cargoReturn : provider === 'google' ? this.cargoReturnPath(cargoReturn) : undefined,
       nonce: randomBytes(24).toString('base64url'),
       exp: Date.now() + 10 * 60_000,
     };
@@ -154,8 +154,8 @@ export class AuthService {
 
   /** Build the SPA landing URL. Tokens stay in the fragment and are not sent in HTTP requests. */
   oauthFrontendRedirect(provider: OAuthProvider, result: IssuedTokens | Error, cargoReturn?: string): string {
-    const returnPath = provider === 'google' ? this.cargoReturnPath(cargoReturn) : undefined;
-    const frontend = returnPath ? 'https://cargotz.kobeapptz.com' : resolveFrontendUrl((key) => this.config.get<string>(key));
+    const returnPath = cargoReturn && /^\/pay\/[a-f0-9]{32}$/.test(cargoReturn) ? cargoReturn : provider === 'google' ? this.cargoReturnPath(cargoReturn) : undefined;
+    const frontend = returnPath?.startsWith('/pay/') ? 'https://pay.kobeapptz.com' : returnPath ? 'https://cargotz.kobeapptz.com' : resolveFrontendUrl((key) => this.config.get<string>(key));
     const base = frontend.endsWith('/') ? frontend : `${frontend}/`;
     const redirect = new URL(`oauth/${provider}`, base);
     const fragment = result instanceof Error
@@ -172,7 +172,7 @@ export class AuthService {
    * Every provider is a server redirect, so the server is the only side that
    * knows whether one can complete. Without this the login screen renders a
    * button for each, and clicking an unconfigured one bounces the person out
-   * to the provider and back with an error — a worse way to learn that it was
+   * to the provider and back with an error - a worse way to learn that it was
    * never set up.
    *
    * Booleans only. No identifier or secret is returned, because nothing in the
@@ -185,7 +185,7 @@ export class AuthService {
     meta: { enabled: boolean };
   }> {
     // Google is a server redirect, so it needs all three values googleAuthUrl
-    // checks — not just the client id. Reporting on the client id alone would
+    // checks - not just the client id. Reporting on the client id alone would
     // offer a button that fails at the redirect.
     const google = Boolean(
       this.config.get<string>('GOOGLE_CLIENT_ID')?.trim()
@@ -298,7 +298,7 @@ export class AuthService {
       name = info.data?.user?.display_name ?? name;
       avatar = info.data?.user?.avatar_url ?? null;
     } catch { /* profile fetch is best-effort */ }
-    // TikTok may not return an email → synthesise a stable identity address.
+    // TikTok may not return an email  synthesise a stable identity address.
     return this.oauthSignIn({ email: `tiktok_${tok.open_id}@users.kobeos.local`, displayName: name, avatarUrl: avatar });
   }
 
@@ -382,7 +382,7 @@ export class AuthService {
    * threshold and a manager needs to authorise the cashier's checkout
    * without switching the logged-in user on the till.
    *
-   * Enforces role ∈ {admin, manager, owner} — a cashier cannot
+   * Enforces role ? {admin, manager, owner} - a cashier cannot
    * self-approve their own over-threshold discount even if they know
    * their own credentials.
    *
@@ -403,7 +403,7 @@ export class AuthService {
     const APPROVER_ROLES = new Set(['admin', 'manager', 'owner']);
     if (!APPROVER_ROLES.has(user.role)) {
       throw new UnauthorizedException(
-        'This account cannot authorise discounts — a manager or owner must sign in',
+        'This account cannot authorise discounts - a manager or owner must sign in',
       );
     }
     return {

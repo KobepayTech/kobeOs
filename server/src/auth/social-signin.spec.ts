@@ -16,6 +16,15 @@ describe('social account login', () => {
   });
   afterEach(() => { global.fetch = originalFetch; jest.restoreAllMocks(); });
 
+  it.each(['google', 'meta', 'tiktok'] as const)('returns %s cashier sign-in only to the cashier origin', provider => {
+    const path = '/pay/' + 'a'.repeat(32);
+    const state = service.verifyOAuthState(service.createOAuthState(provider, path), provider);
+    const url = new URL(service.oauthFrontendRedirect(provider, new Error('test'), state.cargoReturn));
+    expect(url.origin).toBe('https://pay.kobeapptz.com');
+    expect(url.searchParams.get('next')).toBe(path);
+    expect(service.verifyOAuthState(service.createOAuthState(provider, '//evil.example/pay'), provider).cargoReturn).toBeUndefined();
+  });
+
   it('uses server credentials and the registered Google callback', () => {
     const url = new URL(service.googleAuthUrl(service.createOAuthState('google')));
     expect(url.origin).toBe('https://accounts.google.com');
@@ -48,7 +57,7 @@ describe('social account login', () => {
     expect(() => service.verifyOAuthState(service.createOAuthState('google'), 'meta')).toThrow();
   });
 
-  it('does not exchange a Google code without this browser’s state cookie', async () => {
+  it('does not exchange a Google code without this browser state cookie', async () => {
     const exchange = jest.spyOn(service, 'googleCodeSignIn');
     const controller = new AuthController(service, {} as never);
     const response = { setHeader: jest.fn(), clearCookie: jest.fn(), redirect: jest.fn() };

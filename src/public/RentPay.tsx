@@ -150,6 +150,68 @@ function CashierPortal({ code: initialCode = '' }: { code?: string }) {
   const [registering, setRegistering] = useState(false);
   const [registrationBusy, setRegistrationBusy] = useState(false);
   const [registeredCode, setRegisteredCode] = useState('');
+  const [phoneMode, setPhoneMode] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [identityBusy, setIdentityBusy] = useState(false);
+
+  const openSession = useCallback((value: PartnerSession) => {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(value));
+    setSession(value);
+    setPhase('ready');
+  }, []);
+
+  useEffect(() => {
+    if (!/^\/oauth\/(google|meta|tiktok)\/?$/.test(window.location.pathname)) return;
+    const result = new URLSearchParams(window.location.hash.slice(1));
+    const returnedPath = new URLSearchParams(window.location.search).get('next');
+    const expectedPath = sessionStorage.getItem('kobeos-cashier-oauth');
+    sessionStorage.removeItem('kobeos-cashier-oauth');
+    window.history.replaceState(null, '', '/');
+    if (!expectedPath || expectedPath !== returnedPath) {
+      setError('Start social sign-in again from the cashier portal.');
+      return;
+    }
+    const token = result.get('access_token');
+    if (!token) {
+      setError(result.get('error') || 'Social sign-in did not complete.');
+      return;
+    }
+    setIdentityBusy(true);
+    void publicApi<PartnerSession>('/property/payment-orders/cashier-session', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    }, collectionApiBase()).then(openSession)
+      .catch(reason => setError(friendly(reason))).finally(() => setIdentityBusy(false));
+  }, [openSession]);
+
+  async function phoneSignIn() {
+    setError(null);
+    setIdentityBusy(true);
+    try {
+      if (codeSent) {
+        openSession(await publicApi<PartnerSession>('/property/collection/phone/verify', {
+          method: 'POST', body: JSON.stringify({ phone, code: phoneCode }),
+        }, collectionApiBase()));
+      } else {
+        await publicApi('/property/collection/phone/request', {
+          method: 'POST', body: JSON.stringify({ phone }),
+        }, collectionApiBase());
+        setCodeSent(true);
+      }
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : '';
+      if (codeSent && /401/.test(message)) {
+        setError('The SMS code is incorrect or has expired. Try again or request a new code.');
+      } else if (!codeSent && /503/.test(message)) {
+        setError('The verification SMS could not be sent. Try again later.');
+      } else {
+        setError(friendly(reason));
+      }
+    } finally {
+      setIdentityBusy(false);
+    }
+  }
 
   async function registerPartner(data: FormData) {
     setError(null);
@@ -351,7 +413,33 @@ function CashierPortal({ code: initialCode = '' }: { code?: string }) {
             <h1 className="text-xl font-extrabold">Property Collection Portal</h1>
             <p className="mt-1 text-sm text-slate-300">Secure login for registered banks and collection agents.</p>
           </div>
-          {registering ? (
+          <div className="grid grid-cols-2 gap-2 px-6 pt-5">
+            <button type="button" disabled={identityBusy} onClick={() => { setPhoneMode(true); setError(null); }} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">Phone number</button>
+            {([['google', 'Google'], ['meta', 'Facebook'], ['tiktok', 'TikTok']] as const).map(([provider, label]) => (
+              <button type="button" key={provider} disabled={identityBusy} onClick={() => {
+                const nonce = crypto.randomUUID().replaceAll('-', '');
+                const path = `/pay/${nonce}`;
+                sessionStorage.setItem('kobeos-cashier-oauth', path);
+                window.location.assign(`${collectionApiBase()}/auth/oauth/${provider}?cargoReturn=${encodeURIComponent(path)}`);
+              }} className="rounded-xl border border-slate-300 px-3 py-2 text-center text-sm font-bold">{label}</button>
+            ))}
+          </div>
+          {phoneMode ? (
+            <form className="space-y-4 p-6" onSubmit={event => { event.preventDefault(); if (!identityBusy) void phoneSignIn(); }}>
+              <label className="block text-sm font-semibold">Phone number
+                <input type="tel" autoComplete="tel" required value={phone} readOnly={codeSent}
+                  onChange={event => setPhone(event.target.value)} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" />
+              </label>
+              {codeSent && <label className="block text-sm font-semibold">SMS verification code
+                <input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required value={phoneCode}
+                  onChange={event => setPhoneCode(event.target.value)} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" />
+              </label>}
+              {error && <ErrorBox message={error} />}
+              <button disabled={identityBusy} className="h-11 w-full rounded-xl bg-blue-600 font-bold text-white disabled:opacity-50">{codeSent ? 'Verify and continue' : 'Send SMS code'}</button>
+              {codeSent && <button type="button" disabled={identityBusy} onClick={() => { setCodeSent(false); setPhoneCode(''); setError(null); }} className="mr-4 text-sm font-bold text-blue-700">Request another code</button>}
+              <button type="button" disabled={identityBusy} onClick={() => { setPhoneMode(false); setCodeSent(false); setPhoneCode(''); setError(null); }} className="text-sm font-bold text-blue-700">Use partner code</button>
+            </form>
+          ) : registering ? (
             <form className="space-y-4 p-6" onSubmit={event => {
               event.preventDefault();
               if (!registrationBusy) void registerPartner(new FormData(event.currentTarget));
@@ -393,7 +481,7 @@ function CashierPortal({ code: initialCode = '' }: { code?: string }) {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center gap-3">
           <div className={`grid h-10 w-10 place-items-center rounded-xl text-white ${session.partner.type === 'BANK' ? 'bg-blue-700' : 'bg-emerald-600'}`}>{session.partner.type === 'BANK' ? <Building2 className="h-5 w-5" /> : <UserRound className="h-5 w-5" />}</div>
-          <div className="min-w-0 flex-1"><div className="truncate text-sm font-extrabold">{session.partner.name}</div><div className="text-[11px] text-slate-500">{session.partner.type === 'BANK' ? 'Bank portal' : 'Agent portal'} � {session.partner.branch || session.partner.partnerCode}</div></div>
+          <div className="min-w-0 flex-1"><div className="truncate text-sm font-extrabold">{session.partner.name}</div><div className="text-[11px] text-slate-500">{session.partner.type === 'BANK' ? 'Bank portal' : 'Agent portal'} ? {session.partner.branch || session.partner.partnerCode}</div></div>
           <button onClick={logout} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"><LogOut className="h-3.5 w-3.5" />Logout</button>
         </div>
       </header>

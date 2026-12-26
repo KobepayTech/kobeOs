@@ -10,6 +10,7 @@ import {
   UseGuards,
   ParseUUIDPipe,
 } from '@nestjs/common';
+import { LalaIdentityService } from '../lala/lala-identity.service';
 import { Matches } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -27,6 +28,15 @@ import {
 import { PropertyPaymentOrderService } from './property-payment-order.service';
 import type { PropertyPaymentOrderStatus } from './property-payment-order.entity';
 
+class CashierPhoneDto {
+  @Matches(/^[+0-9 ()-]{8,24}$/)
+  phone!: string;
+}
+class CashierPhoneVerifyDto extends CashierPhoneDto {
+  @Matches(/^\d{6}$/)
+  code!: string;
+}
+
 class ScannerInviteDto {
   @Matches(/^[a-f0-9]{64}$/)
   invite!: string;
@@ -41,6 +51,12 @@ class ScannerCodeDto {
 @Controller('property/payment-orders')
 export class PropertyPaymentOrderController {
   constructor(private readonly service: PropertyPaymentOrderService) {}
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('cashier-session')
+  cashierSession(@CurrentUser('id') userId: string) {
+    return this.service.cloudIdentitySession(userId);
+  }
 
   @Get()
   list(
@@ -106,7 +122,20 @@ export class PropertyPaymentOrderController {
 @Public()
 @Controller('property/collection')
 export class PropertyCollectionPortalController {
-  constructor(private readonly service: PropertyPaymentOrderService) {}
+  constructor(private readonly service: PropertyPaymentOrderService, private readonly phoneIdentity: LalaIdentityService) {}
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('phone/request')
+  requestPhoneCode(@Body() dto: CashierPhoneDto) {
+    return this.phoneIdentity.request(dto.phone, 'cashier');
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('phone/verify')
+  async verifyPhoneCode(@Body() dto: CashierPhoneVerifyDto) {
+    const verified = await this.phoneIdentity.verify(dto.phone, dto.code, 'cashier');
+    return this.service.identitySession(`phone:${verified.phone}`);
+  }
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('scanner/pairings')

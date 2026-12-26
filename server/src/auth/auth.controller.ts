@@ -37,7 +37,7 @@ type DesktopAuthResponse = IssuedTokens & {
 
 /**
  * Raised when Kobe Cloud cannot be reached at all (DNS/TLS/timeout or an
- * upstream gateway error) — as opposed to the cloud answering with an
+ * upstream gateway error) - as opposed to the cloud answering with an
  * authoritative 4xx (e.g. "email already registered", "wrong password").
  * Only the former should fall back to a purely local account; the latter is a
  * real answer we must surface to the user.
@@ -88,7 +88,7 @@ export class AuthController {
     return this.resets.reset(dto.token, dto.newPassword);
   }
 
-  // ── Desktop account bridge ─────────────────────────────────────────────────
+  // �� Desktop account bridge �������������������������������������������������
   // The desktop renderer must never contain Meta/TikTok client secrets. It
   // authenticates against the public Kobe Cloud account service, then exchanges
   // the verified cloud identity for a local KobeOS JWT that the embedded API can
@@ -123,7 +123,7 @@ export class AuthController {
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
       // Gateway-class failures mean the cloud service itself is down/unreachable,
-      // not that the request was rejected — treat them like a network failure so
+      // not that the request was rejected - treat them like a network failure so
       // the desktop can still fall back to a local account.
       if (response.status === 502 || response.status === 503 || response.status === 504) {
         throw new CloudUnavailableError(`Kobe Cloud returned HTTP ${response.status}`);
@@ -155,7 +155,7 @@ export class AuthController {
     const profile = await this.cloudRequest<CloudProfile>('/users/me', {
       headers: { Authorization: `Bearer ${cloudAccessToken}` },
     }).catch((e) => {
-      // A social sign-in can only be verified by the cloud — there is no local
+      // A social sign-in can only be verified by the cloud - there is no local
       // fallback, so present unreachability as a clean 503.
       if (e instanceof CloudUnavailableError) {
         throw new HttpException('Kobe Cloud is unavailable. Check the internet connection and try again.', 503);
@@ -269,14 +269,14 @@ export class AuthController {
     }
   }
 
-  // ── OAuth (sign in / sign up with Google, TikTok or Meta) ───────────────────
+  // �� OAuth (sign in / sign up with Google, TikTok or Meta) �������������������
 
   /**
    * Which sign-in methods this deployment can complete, so the login screen
    * can offer only what works instead of rendering a button that bounces the
    * person out to a provider and back with an error.
    *
-   * Booleans only — starting a redirect needs no identifier in the browser.
+   * Booleans only - starting a redirect needs no identifier in the browser.
    */
   @Get('sign-in-methods')
   @Throttle({ default: { limit: process.env.NODE_ENV === 'test' ? 10000 : 60, ttl: 60000 } })
@@ -339,25 +339,25 @@ export class AuthController {
     }
   }
 
-  /** GIS credential from the browser → verified → issues KobeOS tokens. */
+  /** GIS credential from the browser  verified  issues KobeOS tokens. */
   @Post('oauth/google')
   googleOauth(@Body() dto: { credential: string }) {
     return this.auth.googleSignIn(dto?.credential ?? '');
   }
 
-  /** Start TikTok Login — redirects the browser to TikTok's consent screen. */
+  /** Start TikTok Login - redirects the browser to TikTok's consent screen. */
   @Get('oauth/tiktok')
-  tiktokStart(@Res() res: Response) {
-    // Never throw inside a @Res() handler — that leaves the browser with a bare
+  tiktokStart(@Res() res: Response, @Query('cargoReturn') cargoReturn?: string) {
+    // Never throw inside a @Res() handler - that leaves the browser with a bare
     // 500 and no redirect. If TikTok isn't configured, bounce back to the app
     // with a readable error instead.
     try {
-      const state = this.auth.createOAuthState('tiktok');
+      const state = this.auth.createOAuthState('tiktok', cargoReturn);
       const url = this.auth.tiktokAuthUrl(state);
       this.setOAuthCookie('tiktok', state, res);
       res.redirect(url);
     } catch (e) {
-      res.redirect(this.auth.oauthFrontendRedirect('tiktok', e as Error));
+      res.redirect(this.auth.oauthFrontendRedirect('tiktok', e as Error, cargoReturn));
     }
   }
 
@@ -374,26 +374,27 @@ export class AuthController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    let cargoReturn: string | undefined;
     try {
-      this.verifyBrowserState('tiktok', state, req, res);
+      cargoReturn = this.verifyBrowserState('tiktok', state, req, res).cargoReturn;
       if (providerError || providerErrorCode) throw new Error(providerError || providerErrorCode);
       const tokens = await this.auth.tiktokSignIn(code);
-      res.redirect(this.auth.oauthFrontendRedirect('tiktok', tokens));
+      res.redirect(this.auth.oauthFrontendRedirect('tiktok', tokens, cargoReturn));
     } catch (e) {
-      res.redirect(this.auth.oauthFrontendRedirect('tiktok', e as Error));
+      res.redirect(this.auth.oauthFrontendRedirect('tiktok', e as Error, cargoReturn));
     }
   }
 
   /** Start Facebook Login, presented in KobeOS as "Continue with Meta". */
   @Get('oauth/meta')
-  async metaStart(@Res() res: Response) {
+  async metaStart(@Res() res: Response, @Query('cargoReturn') cargoReturn?: string) {
     try {
-      const state = this.auth.createOAuthState('meta');
+      const state = this.auth.createOAuthState('meta', cargoReturn);
       const url = await this.auth.metaAuthUrl(state);
       this.setOAuthCookie('meta', state, res);
       res.redirect(url);
     } catch (e) {
-      res.redirect(this.auth.oauthFrontendRedirect('meta', e as Error));
+      res.redirect(this.auth.oauthFrontendRedirect('meta', e as Error, cargoReturn));
     }
   }
 
@@ -406,13 +407,14 @@ export class AuthController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    let cargoReturn: string | undefined;
     try {
-      this.verifyBrowserState('meta', state, req, res);
+      cargoReturn = this.verifyBrowserState('meta', state, req, res).cargoReturn;
       if (providerError || providerErrorCode) throw new Error(providerError || providerErrorCode);
       const tokens = await this.auth.metaSignIn(code);
-      res.redirect(this.auth.oauthFrontendRedirect('meta', tokens));
+      res.redirect(this.auth.oauthFrontendRedirect('meta', tokens, cargoReturn));
     } catch (e) {
-      res.redirect(this.auth.oauthFrontendRedirect('meta', e as Error));
+      res.redirect(this.auth.oauthFrontendRedirect('meta', e as Error, cargoReturn));
     }
   }
 }

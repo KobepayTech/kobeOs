@@ -32,6 +32,8 @@ import {
   RedeemPropertyPaymentOrderDto,
 } from './dto/property-payment-order.dto';
 import { PosysService } from './posys.service';
+import { User } from '../users/user.entity';
+import { isUUID } from 'class-validator';
 import { PropertyScannerPairing } from './property-scanner.entity';
 import { InboundPayment, SmsDevice } from '../mobile-money/mobile-money.entity';
 
@@ -244,12 +246,40 @@ export class PropertyPaymentOrderService {
     return rows.map(({ pinHash: _secret, ...partner }) => partner);
   }
 
+  async cloudIdentitySession(userId: string) {
+    if (!isUUID(userId) || !await this.dataSource.getRepository(User).existsBy({ id: userId })) {
+      throw new UnauthorizedException('KobeOS account required');
+    }
+    return this.identitySession(`account:${userId}`);
+  }
+
+  async identitySession(verifiedIdentity: string) {
+    const identity = createHmac('sha256', this.sessionSecret).update(verifiedIdentity).digest('hex');
+    await this.dataSource.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [identity]);
+      const repo = manager.getRepository(PropertyCollectionPartner);
+      if (await repo.existsBy({ signinIdentity: identity })) return;
+      await repo.save(repo.create({
+        signinIdentity: identity, ownerId: NETWORK_PARTNER_OWNER,
+        partnerCode: NETWORK_PARTNER_PREFIX + code(20), name: 'Cashier',
+        type: 'AGENT', pinHash: hashPin(randomBytes(32).toString('hex')),
+      }));
+    });
+    const partner = await this.partners.findOneBy({ signinIdentity: identity, status: 'ACTIVE' });
+    if (!partner) throw new UnauthorizedException('Cashier account is unavailable');
+    return this.issuePartnerSession(partner);
+  }
+
   async login(dto: PartnerLoginDto) {
     const partnerCode = dto.partnerCode.trim().toUpperCase();
     const partner = await this.partners.findOne({ where: { partnerCode, status: 'ACTIVE' } });
     if (!partner || !verifyPin(dto.pin, partner.pinHash)) {
       throw new UnauthorizedException('Invalid partner code or PIN');
     }
+    return this.issuePartnerSession(partner);
+  }
+
+  private async issuePartnerSession(partner: PropertyCollectionPartner) {
     partner.lastLoginAt = new Date();
     await this.partners.save(partner);
     const expiresAt = Date.now() + SESSION_TTL_MS;
